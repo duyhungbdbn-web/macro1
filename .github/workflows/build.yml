@@ -1,0 +1,26 @@
+name: Build VietMacro EXE
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - name: Build EXE
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name "VietMacroStudio" --hidden-import=pynput.keyboard._win32 --hidden-import=pynput.mouse._win32 --hidden-import=cv2 --hidden-import=PIL vietmacro_win.py
+      - name: Upload EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: VietMacroStudio-Windows-EXE
+          path: dist/VietMacroStudio.exe
