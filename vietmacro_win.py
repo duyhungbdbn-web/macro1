@@ -20,14 +20,14 @@ except Exception:
     keyboard = None
 
 
-DEFAULT_SCRIPT = """# Kịch bản mẫu VietMacro Studio cho Windows
+DEFAULT_SCRIPT = """# Kịch bản mẫu VietMacro Studio cho Windows (v4.3)
 MO_THU_MUC "C:\\Users"
 CHO 1000
 MO_TEP "C:\\Windows\\System32\\calc.exe"
 CHO 1000
 MO_TRANG_WEB "https://www.google.com"
 CHO 1000
-# Mẹo: Bấm nút "Nhấp chuột (F9)" trên thanh công cụ, đưa chuột tới chỗ cần nhấn rồi bấm F9 để bắt tọa độ X, Y!
+# Mẹo: Bấm "Nhấp chuột (F9)" trên thanh công cụ, đưa chuột tới chỗ cần nhấn rồi bấm F9!
 NHAP_CHUOT x=500 y=500 nut=trai kieu=don
 GHI_LOG "Da chay xong kich ban mau."
 """
@@ -115,7 +115,6 @@ class MacroEngine:
             if os.path.exists(clean_path):
                 os.startfile(clean_path)
                 return "tệp", clean_path
-            # Hỗ trợ gọi nhanh lệnh/tên tệp trong PATH (ví dụ calc.exe, notepad.exe)
             os.startfile(clean_path)
             return "tệp/lệnh", clean_path
         webbrowser.open(clean_path)
@@ -149,6 +148,46 @@ class MacroEngine:
                 pass
             self._wait_interruptible(0.25)
         return None
+
+    def _set_clipboard_win(self, text):
+        import subprocess
+        escaped = text.replace("'", "''")
+        ps_cmd = f"Set-Clipboard -Value '{escaped}'"
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], check=False)
+
+    def _press_combo_safe(self, combo_str, speed):
+        keys = [k.strip().lower() for k in combo_str.split("+") if k.strip()]
+        if not keys or not pyautogui:
+            return
+        alias_map = {
+            "ctrl": "ctrl",
+            "control": "ctrl",
+            "alt": "alt",
+            "shift": "shift",
+            "win": "win",
+            "windows": "win",
+            "del": "delete",
+            "esc": "escape",
+            "return": "enter",
+            "pgup": "pageup",
+            "pgdn": "pagedown",
+        }
+        norm_keys = [alias_map.get(k, k) for k in keys]
+        mods = norm_keys[:-1]
+        main_key = norm_keys[-1]
+        step_delay = max(0.015, 0.025 / speed)
+        try:
+            for m in mods:
+                pyautogui.keyDown(m)
+                time.sleep(step_delay)
+            pyautogui.press(main_key)
+            time.sleep(step_delay)
+        finally:
+            for m in reversed(mods):
+                try:
+                    pyautogui.keyUp(m)
+                except Exception:
+                    pass
 
     def run_script(self, script_text, repeat_count=1, speed=1.0):
         self.stop_event.clear()
@@ -287,30 +326,52 @@ class MacroEngine:
             text = self._interpolate(raw_txt).replace("\\n", "\n").replace("\\t", "\t")
             p = self._parse_kv(rest[1:])
             mode = p.get("che_do", "go_phim")
+            repeat_n = max(1, int(float(p.get("lap", "1"))))
+            wait_after_ms = max(0.0, float(p.get("cho_sau_ms", "0")))
             interval = (float(p.get("do_tre_ms", "20")) / 1000.0) / speed
-            self.log(f"[Dòng {line_no}] Gõ văn bản ({mode}): {repr(text)}")
-            if mode == "dan_clipboard" and sys.platform.startswith("win"):
-                import subprocess
-                escaped = text.replace("'", "''")
-                ps_cmd = f"Set-Clipboard -Value '{escaped}'"
-                subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], check=False)
-                self._wait_interruptible(0.08)
-                if pyautogui:
-                    pyautogui.hotkey("ctrl", "v")
-            elif pyautogui:
-                pyautogui.write(text, interval=interval)
+
+            for r_idx in range(repeat_n):
+                if self.stop_event.is_set():
+                    break
+                self.log(f"[Dòng {line_no}] Gõ văn bản ({mode}, lần {r_idx + 1}/{repeat_n}): {repr(text)}")
+                if mode == "dan_clipboard" and sys.platform.startswith("win"):
+                    self._set_clipboard_win(text)
+                    self._wait_interruptible(0.08)
+                    if pyautogui:
+                        pyautogui.hotkey("ctrl", "v")
+                elif pyautogui:
+                    pyautogui.write(text, interval=interval)
+                if wait_after_ms > 0:
+                    self._wait_interruptible((wait_after_ms / 1000.0) / speed)
 
         elif cmd == "NHAN_PHIM":
             key_name = (rest[0] if rest else "enter").lower()
-            self.log(f"[Dòng {line_no}] Nhấn phím: {key_name}")
-            if pyautogui:
-                pyautogui.press(key_name)
+            p = self._parse_kv(rest[1:])
+            repeat_n = max(1, int(float(p.get("lap", "1"))))
+            wait_after_ms = max(0.0, float(p.get("cho_sau_ms", "0")))
+            for r_idx in range(repeat_n):
+                if self.stop_event.is_set():
+                    break
+                self.log(f"[Dòng {line_no}] Nhấn phím: {key_name} (lần {r_idx + 1}/{repeat_n})")
+                if pyautogui:
+                    pyautogui.press(key_name)
+                if wait_after_ms > 0:
+                    self._wait_interruptible((wait_after_ms / 1000.0) / speed)
 
         elif cmd == "TO_HOP_PHIM":
-            combo = [k.strip().lower() for k in (rest[0] if rest else "").split("+") if k.strip()]
-            self.log(f"[Dòng {line_no}] Nhấn tổ hợp phím: {'+'.join(combo)}")
-            if pyautogui and combo:
-                pyautogui.hotkey(*combo)
+            combo_raw = rest[0] if rest else ""
+            if combo_raw.startswith('"') and combo_raw.endswith('"') and len(combo_raw) >= 2:
+                combo_raw = combo_raw[1:-1]
+            p = self._parse_kv(rest[1:])
+            repeat_n = max(1, int(float(p.get("lap", "1"))))
+            wait_after_ms = max(0.0, float(p.get("cho_sau_ms", "0")))
+            for r_idx in range(repeat_n):
+                if self.stop_event.is_set():
+                    break
+                self.log(f"[Dòng {line_no}] Nhấn tổ hợp phím: {combo_raw} (lần {r_idx + 1}/{repeat_n})")
+                self._press_combo_safe(combo_raw, speed)
+                if wait_after_ms > 0:
+                    self._wait_interruptible((wait_after_ms / 1000.0) / speed)
 
         elif cmd == "MO_THU_MUC":
             target = rest[0] if rest else ""
@@ -367,7 +428,7 @@ class MacroEngine:
 class VietMacroWindowsApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("VietMacro Studio - Phần Mềm Tự Động Hóa Trên Windows")
+        self.root.title("VietMacro Studio v4.3 - Phần Mềm Tự Động Hóa Trên Windows")
         self.root.geometry("1160x700")
         self.current_file = None
         self.recording = False
@@ -529,23 +590,182 @@ class VietMacroWindowsApp:
         ttk.Button(btns, text="Chèn lệnh vào kịch bản", command=_insert_click).pack(side=tk.LEFT, padx=4)
         ttk.Button(btns, text="Hủy", command=win.destroy).pack(side=tk.RIGHT, padx=4)
 
+    def open_keyboard_dialog(self):
+        win = tk.Toplevel(self.root)
+        win.title("Công cụ Bàn phím (Gõ chữ / Kết hợp phím / Phím đơn)")
+        win.geometry("565x395")
+        win.transient(self.root)
+        win.grab_set()
+
+        mode_var = tk.StringVar(value="combo")
+        text_var = tk.StringVar(value="Nội dung cần thêm")
+        type_mode_var = tk.StringVar(value="dan_clipboard")
+
+        ctrl_var = tk.BooleanVar(value=True)
+        alt_var = tk.BooleanVar(value=False)
+        shift_var = tk.BooleanVar(value=False)
+        win_key_var = tk.BooleanVar(value=False)
+        combo_main_var = tk.StringVar(value="s")
+
+        single_key_var = tk.StringVar(value="enter")
+        repeat_var = tk.StringVar(value="1")
+        wait_after_var = tk.StringVar(value="200")
+
+        mode_box = ttk.Labelframe(win, text="1. Chọn kiểu thao tác bàn phím", padding=10)
+        mode_box.pack(fill=tk.X, padx=12, pady=(10, 6))
+
+        ttk.Radiobutton(mode_box, text="Kết hợp các nút (Tổ hợp phím)", variable=mode_var, value="combo").pack(side=tk.LEFT, padx=(0, 14))
+        ttk.Radiobutton(mode_box, text="Gõ chữ / Thêm trường dữ liệu", variable=mode_var, value="text").pack(side=tk.LEFT, padx=(0, 14))
+        ttk.Radiobutton(mode_box, text="Bấm 1 phím đơn", variable=mode_var, value="key").pack(side=tk.LEFT)
+
+        # Khung Tổ hợp phím
+        combo_box = ttk.Labelframe(win, text="2. Thiết lập kết hợp các nút (ví dụ: Ctrl + S, Ctrl + Shift + S, Ctrl + V)", padding=10)
+        combo_box.pack(fill=tk.X, padx=12, pady=4)
+
+        mod_row = ttk.Frame(combo_box)
+        mod_row.pack(fill=tk.X, pady=(0, 6))
+        ttk.Checkbutton(mod_row, text="Ctrl", variable=ctrl_var).pack(side=tk.LEFT, padx=(0, 12))
+        ttk.Checkbutton(mod_row, text="Alt", variable=alt_var).pack(side=tk.LEFT, padx=(0, 12))
+        ttk.Checkbutton(mod_row, text="Shift", variable=shift_var).pack(side=tk.LEFT, padx=(0, 12))
+        ttk.Checkbutton(mod_row, text="Win", variable=win_key_var).pack(side=tk.LEFT, padx=(0, 14))
+
+        ttk.Label(mod_row, text="Phím chính:").pack(side=tk.LEFT)
+        combo_keys = [
+            "s", "c", "v", "x", "a", "z", "y", "f", "n", "o", "p", "w", "t", "r",
+            "enter", "tab", "escape", "space", "backspace", "delete", "home", "end",
+            "up", "down", "left", "right",
+            "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"
+        ]
+        ttk.Combobox(mod_row, textvariable=combo_main_var, values=combo_keys, width=12).pack(side=tk.LEFT, padx=6)
+
+        preset_row = ttk.Frame(combo_box)
+        preset_row.pack(fill=tk.X)
+        ttk.Label(preset_row, text="Mẫu nhanh:").pack(side=tk.LEFT, padx=(0, 6))
+
+        def _apply_preset(preset_str):
+            mode_var.set("combo")
+            parts = [p.strip().lower() for p in preset_str.split("+")]
+            ctrl_var.set("ctrl" in parts)
+            alt_var.set("alt" in parts)
+            shift_var.set("shift" in parts)
+            win_key_var.set("win" in parts)
+            non_mods = [p for p in parts if p not in ("ctrl", "alt", "shift", "win")]
+            if non_mods:
+                combo_main_var.set(non_mods[-1])
+
+        for label, preset in [
+            ("Lưu (Ctrl+S)", "ctrl+s"),
+            ("Lưu mới (Ctrl+Shift+S)", "ctrl+shift+s"),
+            ("Copy (Ctrl+C)", "ctrl+c"),
+            ("Dán (Ctrl+V)", "ctrl+v"),
+            ("Chọn hết (Ctrl+A)", "ctrl+a"),
+        ]:
+            ttk.Button(preset_row, text=label, command=lambda p=preset: _apply_preset(p)).pack(side=tk.LEFT, padx=2)
+
+        # Khung Gõ chữ
+        text_box = ttk.Labelframe(win, text="3. Gõ chữ / Nhập trường dữ liệu (dùng \\n để xuống dòng, \\t để sang Tab)", padding=10)
+        text_box.pack(fill=tk.X, padx=12, pady=4)
+
+        t_row1 = ttk.Frame(text_box)
+        t_row1.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(t_row1, text="Nội dung:").pack(side=tk.LEFT)
+        ttk.Entry(t_row1, textvariable=text_var).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6)
+
+        t_row2 = ttk.Frame(text_box)
+        t_row2.pack(fill=tk.X)
+        ttk.Label(t_row2, text="Cách nhập:").pack(side=tk.LEFT)
+        ttk.Combobox(
+            t_row2,
+            textvariable=type_mode_var,
+            values=["dan_clipboard", "go_phim"],
+            width=16,
+            state="readonly"
+        ).pack(side=tk.LEFT, padx=6)
+        ttk.Label(t_row2, text="(dan_clipboard: hỗ trợ tiếng Việt có dấu)", foreground="#444444").pack(side=tk.LEFT)
+
+        # Khung Phím đơn & Lặp/Chờ
+        extra_box = ttk.Frame(win, padding=(12, 6, 12, 4))
+        extra_box.pack(fill=tk.X)
+
+        ttk.Label(extra_box, text="Phím đơn:").pack(side=tk.LEFT)
+        single_keys = [
+            "enter", "tab", "escape", "space", "backspace", "delete",
+            "home", "end", "pageup", "pagedown", "up", "down", "left", "right",
+            "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"
+        ]
+        ttk.Combobox(extra_box, textvariable=single_key_var, values=single_keys, width=11).pack(side=tk.LEFT, padx=(4, 14))
+
+        ttk.Label(extra_box, text="Số lần lặp:").pack(side=tk.LEFT)
+        ttk.Entry(extra_box, textvariable=repeat_var, width=6).pack(side=tk.LEFT, padx=(4, 14))
+
+        ttk.Label(extra_box, text="Chờ sau (ms):").pack(side=tk.LEFT)
+        ttk.Entry(extra_box, textvariable=wait_after_var, width=8).pack(side=tk.LEFT, padx=4)
+
+        def _build_combo_string():
+            selected = []
+            if ctrl_var.get():
+                selected.append("ctrl")
+            if alt_var.get():
+                selected.append("alt")
+            if shift_var.get():
+                selected.append("shift")
+            if win_key_var.get():
+                selected.append("win")
+            main_k = combo_main_var.get().strip().lower()
+            if main_k and main_k not in selected:
+                selected.append(main_k)
+            return "+".join(selected)
+
+        def _insert_keyboard_cmd():
+            rep = repeat_var.get().strip() or "1"
+            wait_ms = wait_after_var.get().strip() or "0"
+            suffix = f" lap={rep} cho_sau_ms={wait_ms}"
+
+            m = mode_var.get()
+            if m == "combo":
+                combo_str = _build_combo_string()
+                if not combo_str:
+                    messagebox.showwarning("Thiếu phím", "Vui lòng chọn ít nhất một phím cho tổ hợp.")
+                    return
+                line = f'TO_HOP_PHIM "{combo_str}"{suffix}\n'
+                log_msg = f"Đã chèn tổ hợp phím: {combo_str}"
+            elif m == "text":
+                raw_t = text_var.get().replace('"', '\\"')
+                line = f'GO_VAN_BAN "{raw_t}" che_do={type_mode_var.get()}{suffix}\n'
+                log_msg = f"Đã chèn lệnh gõ chữ ({type_mode_var.get()})"
+            else:
+                sk = single_key_var.get().strip().lower() or "enter"
+                line = f"NHAN_PHIM {sk}{suffix}\n"
+                log_msg = f"Đã chèn phím đơn: {sk}"
+
+            self.insert_snippet(line)
+            self.append_log(log_msg)
+            win.destroy()
+
+        btns = ttk.Frame(win, padding=10)
+        btns.pack(fill=tk.X, side=tk.BOTTOM)
+        ttk.Button(btns, text="Chèn vào kịch bản", command=_insert_keyboard_cmd).pack(side=tk.LEFT, padx=4)
+        ttk.Button(btns, text="Hủy", command=win.destroy).pack(side=tk.RIGHT, padx=4)
+
     def _build_ui(self):
         top = ttk.Frame(self.root, padding=8)
         top.pack(fill=tk.X)
 
-        ttk.Button(top, text="Mới (Ctrl+N)", command=self.new_file).pack(side=tk.LEFT, padx=2)
-        ttk.Button(top, text="Mở (Ctrl+O)", command=self.open_file).pack(side=tk.LEFT, padx=2)
-        ttk.Button(top, text="Lưu (Ctrl+S)", command=self.save_file).pack(side=tk.LEFT, padx=2)
+        # Cụm Hôm gộp: Mới, Mở, Lưu, Ghi thao tác, Phát kịch bản
+        home_btn = ttk.Menubutton(top, text="Hôm ▾")
+        home_menu = tk.Menu(home_btn, tearoff=0)
+        home_menu.add_command(label="Mới (Ctrl+N)", command=self.new_file)
+        home_menu.add_command(label="Mở (Ctrl+O)", command=self.open_file)
+        home_menu.add_command(label="Lưu (Ctrl+S)", command=self.save_file)
+        home_menu.add_separator()
+        self._rec_menu_idx = home_menu.index(tk.END) + 1
+        home_menu.add_command(label="Ghi thao tác (Ctrl+Q)", command=self.toggle_record)
+        home_menu.add_command(label="Phát kịch bản (Ctrl+P)", command=self.play_script)
+        home_btn["menu"] = home_menu
+        home_btn.pack(side=tk.LEFT, padx=(0, 4))
+        self.home_menu = home_menu
 
-        ttk.Separator(top, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
-
-        self.btn_rec = ttk.Button(top, text="Ghi thao tác (Ctrl+Q)", command=self.toggle_record)
-        self.btn_rec.pack(side=tk.LEFT, padx=2)
-
-        self.btn_play = ttk.Button(top, text="Phát kịch bản (Ctrl+P)", command=self.play_script)
-        self.btn_play.pack(side=tk.LEFT, padx=2)
-
-        self.btn_pause = ttk.Button(top, text="Tạm dừng (Space)", command=self.toggle_pause)
+        self.btn_pause = ttk.Button(top, text="Tạm dừng", command=self.toggle_pause)
         self.btn_pause.pack(side=tk.LEFT, padx=2)
 
         ttk.Button(top, text="Dừng (F12)", command=self.stop_script).pack(side=tk.LEFT, padx=2)
@@ -553,6 +773,7 @@ class VietMacroWindowsApp:
         ttk.Separator(top, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
 
         ttk.Button(top, text="Nhấp chuột (F9)", command=self.open_click_builder_dialog).pack(side=tk.LEFT, padx=2)
+        ttk.Button(top, text="Bàn phím", command=self.open_keyboard_dialog).pack(side=tk.LEFT, padx=2)
         ttk.Button(top, text="Mở thư mục", command=self.open_folder_dialog).pack(side=tk.LEFT, padx=2)
         ttk.Button(top, text="Mở file", command=self.open_file_target_dialog).pack(side=tk.LEFT, padx=2)
         ttk.Button(top, text="Mở link web", command=self.insert_or_open_web).pack(side=tk.LEFT, padx=2)
@@ -570,8 +791,6 @@ class VietMacroWindowsApp:
         ttk.Combobox(opts, textvariable=self.speed_var, values=["0.5", "1.0", "1.5", "2.0"], width=6, state="readonly").pack(side=tk.LEFT, padx=(4, 14))
 
         ttk.Button(opts, text="+ Chờ 500ms", command=lambda: self.insert_snippet("CHO 500\n")).pack(side=tk.LEFT, padx=2)
-        ttk.Button(opts, text="+ Nhấp chuột", command=self.open_click_builder_dialog).pack(side=tk.LEFT, padx=2)
-        ttk.Button(opts, text="+ Gõ chữ", command=lambda: self.insert_snippet('GO_VAN_BAN "Noi dung" che_do=dan_clipboard\n')).pack(side=tk.LEFT, padx=2)
 
         paned = ttk.PanedWindow(self.root, orient=tk.VERTICAL)
         paned.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
@@ -901,7 +1120,7 @@ class VietMacroWindowsApp:
         if not self.recording:
             self.recording = True
             self.recorded_lines = ["# Kịch bản ghi tự động từ Windows"]
-            self.btn_rec.configure(text="Dừng ghi (Ctrl+Q)")
+            self.home_menu.entryconfigure(self._rec_menu_idx, label="Dừng ghi (Ctrl+Q)")
             self.set_status("Trạng thái: Đang ghi chuột & phím...")
             self.append_log("Bắt đầu ghi thao tác. Nhấn Ctrl+Q để dừng.")
             self._last_event_time = time.time()
@@ -937,7 +1156,7 @@ class VietMacroWindowsApp:
             self._key_listener.start()
         else:
             self.recording = False
-            self.btn_rec.configure(text="Ghi thao tác (Ctrl+Q)")
+            self.home_menu.entryconfigure(self._rec_menu_idx, label="Ghi thao tác (Ctrl+Q)")
             if self._mouse_listener:
                 self._mouse_listener.stop()
             if self._key_listener:
