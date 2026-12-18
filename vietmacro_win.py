@@ -485,22 +485,26 @@ class MacroEngine:
         return params
 
     def _normalize_line(self, line):
-        m_folder = re.match(r"^(?:mở thư mục|mo thu muc|mở folder|mo folder)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
-        if m_folder:
-            return f'MO_THU_MUC "{m_folder.group(1).strip().strip("\"")}"'
-        m_file = re.match(r"^(?:mở tệp|mo tep|mở file|mo file|mở ứng dụng|mo ung dung)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
-        if m_file:
-            return f'MO_TEP "{m_file.group(1).strip().strip("\"")}"'
-        m_win = re.match(r"^(?:chuyển cửa sổ|chuyen cua so|chọn cửa sổ|chon cua so)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
-        if m_win:
-            return f'CHUYEN_CUA_SO "{m_win.group(1).strip().strip("\"")}"'
-        m_web = re.match(r"^(?:mở web|mở trang web|mo web|mo trang web)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
-        if m_web:
-            return f'MO_TRANG_WEB "{m_web.group(1).strip().strip("\"")}"'
-        m_wait = re.match(r"^(?:chờ|cho)\s+(\d+(?:\.\d+)?)\s*(?:ms)?$", line, flags=re.IGNORECASE)
-        if m_wait:
-            return f"CHO {m_wait.group(1)}"
-        return line
+    def _clean_target(match):
+        val = match.group(1).strip().strip('"').strip("'")
+        return val
+
+    m_folder = re.match(r"^(?:mở thư mục|mo thu muc|mở folder|mo folder)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
+    if m_folder:
+        return 'MO_THU_MUC "' + _clean_target(m_folder) + '"'
+    m_file = re.match(r"^(?:mở tệp|mo tep|mở file|mo file|mở ứng dụng|mo ung dung)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
+    if m_file:
+        return 'MO_TEP "' + _clean_target(m_file) + '"'
+    m_win = re.match(r"^(?:chuyển cửa sổ|chuyen cua so|chọn cửa sổ|chon cua so)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
+    if m_win:
+        return 'CHUYEN_CUA_SO "' + _clean_target(m_win) + '"'
+    m_web = re.match(r"^(?:mở web|mở trang web|mo web|mo trang web)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
+    if m_web:
+        return 'MO_TRANG_WEB "' + _clean_target(m_web) + '"'
+    m_wait = re.match(r"^(?:chờ|cho)\s+(\d+(?:\.\d+)?)\s*(?:ms)?$", line, flags=re.IGNORECASE)
+    if m_wait:
+        return "CHO " + m_wait.group(1)
+    return line
 
     def _open_windows_target(self, target_path):
         clean_path = os.path.normpath(target_path.strip())
