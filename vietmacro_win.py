@@ -7,6 +7,13 @@ import webbrowser
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, scrolledtext
 
+if sys.platform.startswith("win"):
+    import ctypes
+    from ctypes import wintypes
+else:
+    ctypes = None
+    wintypes = None
+
 try:
     import pyautogui
     pyautogui.FAILSAFE = True
@@ -20,17 +27,100 @@ except Exception:
     keyboard = None
 
 
-DEFAULT_SCRIPT = """# Kịch bản mẫu VietMacro Studio cho Windows (v4.3)
-MO_THU_MUC "C:\\Users"
-CHO 1000
-MO_TEP "C:\\Windows\\System32\\calc.exe"
-CHO 1000
-MO_TRANG_WEB "https://www.google.com"
-CHO 1000
-# Mẹo: Bấm "Nhấp chuột (F9)" trên thanh công cụ, đưa chuột tới chỗ cần nhấn rồi bấm F9!
-NHAP_CHUOT x=500 y=500 nut=trai kieu=don
-GHI_LOG "Da chay xong kich ban mau."
+DEFAULT_SCRIPT = """# Kịch bản mẫu VietMacro Studio cho Windows (v4.4)
+# Mẹo: Bấm nút "Chuyển cửa sổ" để chọn nhanh các thư mục/file đang mở sẵn!
+# Ví dụ quy trình copy-paste giữa 2 thư mục đang hoạt động:
+# CHUYEN_CUA_SO "ThuMucNguon"
+# CHO 500
+# TO_HOP_PHIM "ctrl+a" lap=1 cho_sau_ms=200
+# TO_HOP_PHIM "ctrl+c" lap=1 cho_sau_ms=300
+# CHUYEN_CUA_SO "ThuMucDich"
+# CHO 500
+# TO_HOP_PHIM "ctrl+v" lap=1 cho_sau_ms=500
+GHI_LOG "San sang chay kich ban v4.4."
 """
+
+
+def list_open_windows():
+    """Lấy danh sách tiêu đề các cửa sổ đang mở trên Windows bằng ctypes (không cần cài thêm thư viện)."""
+    titles = []
+    if not sys.platform.startswith("win") or ctypes is None:
+        return titles
+
+    user32 = ctypes.windll.user32
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    ignore_exact = {
+        "Program Manager",
+        "Settings",
+        "Windows Input Experience",
+        "Microsoft Text Input Application",
+    }
+
+    def enum_cb(hwnd, lparam):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        title = buf.value.strip()
+        if not title or title in ignore_exact:
+            return True
+        if title not in titles:
+            titles.append(title)
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
+    return titles
+
+
+def activate_window_by_title(query_title):
+    """Tìm và đưa cửa sổ đang mở có tiêu đề khớp query_title lên phía trước."""
+    if not sys.platform.startswith("win") or ctypes is None:
+        return False, "Chỉ hỗ trợ trên Windows"
+
+    target = query_title.strip().lower()
+    if not target:
+        return False, "Tên cửa sổ trống"
+
+    user32 = ctypes.windll.user32
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    found = {"hwnd": None, "title": ""}
+
+    def enum_cb(hwnd, lparam):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        title = buf.value.strip()
+        if title and target in title.lower():
+            found["hwnd"] = hwnd
+            found["title"] = title
+            return False
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
+
+    hwnd = found["hwnd"]
+    if not hwnd:
+        return False, ""
+
+    # Nếu cửa sổ đang bị thu nhỏ xuống taskbar (SW_RESTORE = 9)
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)
+    else:
+        user32.ShowWindow(hwnd, 5)  # SW_SHOW
+
+    # Mẹo vượt chặn focus của Windows: nhấp nhẹ phím Alt ảo trước SetForegroundWindow
+    user32.keybd_event(0x12, 0, 0, 0)  # Alt down
+    user32.SetForegroundWindow(hwnd)
+    user32.keybd_event(0x12, 0, 2, 0)  # Alt up
+    return True, found["title"]
 
 
 class MacroEngine:
@@ -92,6 +182,11 @@ class MacroEngine:
         if m_file:
             target = m_file.group(1).strip().strip('"')
             return f'MO_TEP "{target}"'
+
+        m_win = re.match(r"^(?:chuyển cửa sổ|chuyen cua so|chọn cửa sổ|chon cua so)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
+        if m_win:
+            target = m_win.group(1).strip().strip('"')
+            return f'CHUYEN_CUA_SO "{target}"'
 
         m_web = re.match(r"^(?:mở web|mở trang web|mo web|mo trang web)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
         if m_web:
@@ -249,6 +344,32 @@ class MacroEngine:
             ms = float(rest[0]) if rest else 500
             self.log(f"[Dòng {line_no}] Chờ {int(ms)} ms")
             self._wait_interruptible((ms / 1000.0) / speed)
+
+        elif cmd == "CHUYEN_CUA_SO":
+            raw_title = rest[0] if rest else ""
+            if raw_title.startswith('"') and raw_title.endswith('"') and len(raw_title) >= 2:
+                raw_title = raw_title[1:-1]
+            target_title = self._interpolate(raw_title).strip()
+            p = self._parse_kv(rest[1:])
+            fallback_path = self._interpolate(p.get("duong_dan", "")).strip()
+            wait_after_ms = max(0.0, float(p.get("cho_sau_ms", "250")))
+
+            ok, matched_title = activate_window_by_title(target_title)
+            if ok:
+                self.log(f"[Dòng {line_no}] Đã chuyển sang cửa sổ đang mở: {matched_title}")
+            elif fallback_path:
+                self.log(f"[Dòng {line_no}] Chưa thấy cửa sổ '{target_title}', đang mở đường dẫn: {fallback_path}")
+                try:
+                    self._open_windows_target(fallback_path)
+                    self._wait_interruptible(1.0)
+                    activate_window_by_title(target_title)
+                except Exception as exc:
+                    self.log(f"[LỖI] Không mở được đường dẫn dự phòng: {exc}")
+            else:
+                self.log(f"[Dòng {line_no}] KHÔNG tìm thấy cửa sổ đang mở nào chứa: '{target_title}'")
+
+            if wait_after_ms > 0:
+                self._wait_interruptible((wait_after_ms / 1000.0) / speed)
 
         elif cmd == "DI_CHUYEN_CHUOT":
             p = self._parse_kv(rest)
@@ -428,7 +549,7 @@ class MacroEngine:
 class VietMacroWindowsApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("VietMacro Studio v4.3 - Phần Mềm Tự Động Hóa Trên Windows")
+        self.root.title("VietMacro Studio v4.4 - Phần Mềm Tự Động Hóa Trên Windows")
         self.root.geometry("1160x700")
         self.current_file = None
         self.recording = False
@@ -618,7 +739,6 @@ class VietMacroWindowsApp:
         ttk.Radiobutton(mode_box, text="Gõ chữ / Thêm trường dữ liệu", variable=mode_var, value="text").pack(side=tk.LEFT, padx=(0, 14))
         ttk.Radiobutton(mode_box, text="Bấm 1 phím đơn", variable=mode_var, value="key").pack(side=tk.LEFT)
 
-        # Khung Tổ hợp phím
         combo_box = ttk.Labelframe(win, text="2. Thiết lập kết hợp các nút (ví dụ: Ctrl + S, Ctrl + Shift + S, Ctrl + V)", padding=10)
         combo_box.pack(fill=tk.X, padx=12, pady=4)
 
@@ -662,7 +782,6 @@ class VietMacroWindowsApp:
         ]:
             ttk.Button(preset_row, text=label, command=lambda p=preset: _apply_preset(p)).pack(side=tk.LEFT, padx=2)
 
-        # Khung Gõ chữ
         text_box = ttk.Labelframe(win, text="3. Gõ chữ / Nhập trường dữ liệu (dùng \\n để xuống dòng, \\t để sang Tab)", padding=10)
         text_box.pack(fill=tk.X, padx=12, pady=4)
 
@@ -683,7 +802,6 @@ class VietMacroWindowsApp:
         ).pack(side=tk.LEFT, padx=6)
         ttk.Label(t_row2, text="(dan_clipboard: hỗ trợ tiếng Việt có dấu)", foreground="#444444").pack(side=tk.LEFT)
 
-        # Khung Phím đơn & Lặp/Chờ
         extra_box = ttk.Frame(win, padding=(12, 6, 12, 4))
         extra_box.pack(fill=tk.X)
 
@@ -747,11 +865,112 @@ class VietMacroWindowsApp:
         ttk.Button(btns, text="Chèn vào kịch bản", command=_insert_keyboard_cmd).pack(side=tk.LEFT, padx=4)
         ttk.Button(btns, text="Hủy", command=win.destroy).pack(side=tk.RIGHT, padx=4)
 
+    def open_active_window_dialog(self):
+        """Hộp thoại chọn và chuyển qua lại giữa các thư mục/cửa sổ đang mở."""
+        win = tk.Toplevel(self.root)
+        win.title("Chuyển giữa các thư mục / cửa sổ đang mở")
+        win.geometry("560x390")
+        win.transient(self.root)
+        win.grab_set()
+
+        ttk.Label(
+            win,
+            text="Chọn thư mục hoặc cửa sổ đang mở trên Windows để đưa lên phía trước (tiện copy/paste):",
+            padding=(12, 10, 12, 4)
+        ).pack(anchor=tk.W)
+
+        list_frame = ttk.Frame(win, padding=(12, 4))
+        list_frame.pack(fill=tk.BOTH, expand=True)
+
+        scrollbar = ttk.Scrollbar(list_frame)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        listbox = tk.Listbox(list_frame, font=("Segoe UI", 10), yscrollcommand=scrollbar.set, height=10)
+        listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.config(command=listbox.yview)
+
+        selected_var = tk.StringVar()
+        wait_var = tk.StringVar(value="300")
+        fallback_var = tk.StringVar()
+
+        def _refresh_list():
+            listbox.delete(0, tk.END)
+            for t in list_open_windows():
+                if "VietMacro Studio" in t:
+                    continue
+                listbox.insert(tk.END, t)
+
+        def _on_select(event):
+            sel = listbox.curselection()
+            if sel:
+                selected_var.set(listbox.get(sel[0]))
+
+        listbox.bind("<<ListboxSelect>>", _on_select)
+
+        edit_box = ttk.Frame(win, padding=(12, 6, 12, 2))
+        edit_box.pack(fill=tk.X)
+        ttk.Label(edit_box, text="Tên cửa sổ:").pack(side=tk.LEFT)
+        ttk.Entry(edit_box, textvariable=selected_var).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6)
+        ttk.Button(edit_box, text="Làm mới", command=_refresh_list).pack(side=tk.RIGHT)
+
+        opt_box = ttk.Frame(win, padding=(12, 4, 12, 2))
+        opt_box.pack(fill=tk.X)
+        ttk.Label(opt_box, text="Chờ sau khi chuyển (ms):").pack(side=tk.LEFT)
+        ttk.Entry(opt_box, textvariable=wait_var, width=8).pack(side=tk.LEFT, padx=(6, 14))
+
+        fb_box = ttk.Frame(win, padding=(12, 4, 12, 6))
+        fb_box.pack(fill=tk.X)
+        ttk.Label(fb_box, text="Đường dẫn dự phòng (tùy chọn):").pack(side=tk.LEFT)
+        ttk.Entry(fb_box, textvariable=fallback_var).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6)
+
+        def _browse_fallback():
+            chosen = filedialog.askdirectory(title="Chọn thư mục dự phòng nếu cửa sổ bị đóng")
+            if chosen:
+                fallback_var.set(os.path.normpath(chosen))
+
+        ttk.Button(fb_box, text="Duyệt...", command=_browse_fallback).pack(side=tk.RIGHT)
+
+        def _build_line():
+            title = selected_var.get().strip().replace('"', "")
+            if not title:
+                messagebox.showwarning("Chưa chọn cửa sổ", "Vui lòng chọn một cửa sổ trong danh sách hoặc nhập tên cửa sổ.")
+                return None
+            wait_ms = wait_var.get().strip() or "300"
+            fb = fallback_var.get().strip().strip('"')
+            extra = f' duong_dan="{fb}"' if fb else ""
+            return f'CHUYEN_CUA_SO "{title}"{extra} cho_sau_ms={wait_ms}\n'
+
+        def _insert_only():
+            line = _build_line()
+            if line:
+                self.insert_snippet(line)
+                self.append_log(f"Đã chèn lệnh chuyển cửa sổ: {selected_var.get().strip()}")
+                win.destroy()
+
+        def _focus_and_insert():
+            line = _build_line()
+            if line:
+                title = selected_var.get().strip()
+                self.insert_snippet(line)
+                ok, matched = activate_window_by_title(title)
+                if ok:
+                    self.append_log(f"Đã chuyển sang '{matched}' và chèn lệnh.")
+                else:
+                    self.append_log(f"Đã chèn lệnh nhưng không đưa được '{title}' lên trước.")
+                win.destroy()
+
+        btns = ttk.Frame(win, padding=10)
+        btns.pack(fill=tk.X, side=tk.BOTTOM)
+        ttk.Button(btns, text="Chỉ chèn vào kịch bản", command=_insert_only).pack(side=tk.LEFT, padx=4)
+        ttk.Button(btns, text="Chuyển ngay & Chèn lệnh", command=_focus_and_insert).pack(side=tk.LEFT, padx=4)
+        ttk.Button(btns, text="Hủy", command=win.destroy).pack(side=tk.RIGHT, padx=4)
+
+        _refresh_list()
+
     def _build_ui(self):
         top = ttk.Frame(self.root, padding=8)
         top.pack(fill=tk.X)
 
-        # Cụm Hôm gộp: Mới, Mở, Lưu, Ghi thao tác, Phát kịch bản
         home_btn = ttk.Menubutton(top, text="Hôm ▾")
         home_menu = tk.Menu(home_btn, tearoff=0)
         home_menu.add_command(label="Mới (Ctrl+N)", command=self.new_file)
@@ -774,7 +993,7 @@ class VietMacroWindowsApp:
 
         ttk.Button(top, text="Nhấp chuột (F9)", command=self.open_click_builder_dialog).pack(side=tk.LEFT, padx=2)
         ttk.Button(top, text="Bàn phím", command=self.open_keyboard_dialog).pack(side=tk.LEFT, padx=2)
-        ttk.Button(top, text="Mở thư mục", command=self.open_folder_dialog).pack(side=tk.LEFT, padx=2)
+        ttk.Button(top, text="Chuyển cửa sổ", command=self.open_active_window_dialog).pack(side=tk.LEFT, padx=2)
         ttk.Button(top, text="Mở file", command=self.open_file_target_dialog).pack(side=tk.LEFT, padx=2)
         ttk.Button(top, text="Mở link web", command=self.insert_or_open_web).pack(side=tk.LEFT, padx=2)
         ttk.Button(top, text="Tìm hình ảnh", command=self.open_image_search_dialog).pack(side=tk.LEFT, padx=2)
@@ -838,55 +1057,6 @@ class VietMacroWindowsApp:
     def insert_snippet(self, snippet):
         self.editor.insert(tk.INSERT, snippet)
         self.editor.focus_set()
-
-    def open_folder_dialog(self):
-        win = tk.Toplevel(self.root)
-        win.title("Mở / Chèn đường dẫn thư mục")
-        win.geometry("490x165")
-        win.transient(self.root)
-        win.grab_set()
-
-        ttk.Label(win, text="Chọn hoặc nhập đường dẫn thư mục cần mở:").pack(anchor=tk.W, padx=12, pady=(12, 4))
-        row = ttk.Frame(win)
-        row.pack(fill=tk.X, padx=12, pady=4)
-        folder_var = tk.StringVar(value=os.path.expanduser("~"))
-        entry = ttk.Entry(row, textvariable=folder_var)
-        entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
-        entry.focus_set()
-
-        def _browse_folder():
-            chosen = filedialog.askdirectory(title="Chọn thư mục cần mở", initialdir=folder_var.get() or None)
-            if chosen:
-                folder_var.set(os.path.normpath(chosen))
-
-        ttk.Button(row, text="Duyệt...", command=_browse_folder).pack(side=tk.RIGHT)
-
-        def _get_clean_folder():
-            return os.path.normpath(folder_var.get().strip().strip('"'))
-
-        def _insert_only():
-            p = _get_clean_folder()
-            if p:
-                self.insert_snippet(f'MO_THU_MUC "{p}"\n')
-                self.append_log(f"Đã chèn lệnh mở thư mục: {p}")
-            win.destroy()
-
-        def _open_and_insert():
-            p = _get_clean_folder()
-            if p:
-                self.insert_snippet(f'MO_THU_MUC "{p}"\n')
-                try:
-                    self.engine._open_windows_target(p)
-                    self.append_log(f"Đã mở thư mục và chèn lệnh: {p}")
-                except Exception as exc:
-                    self.append_log(f"Đã chèn lệnh nhưng không mở được ngay: {exc}")
-            win.destroy()
-
-        btns = ttk.Frame(win, padding=10)
-        btns.pack(fill=tk.X, side=tk.BOTTOM)
-        ttk.Button(btns, text="Chỉ chèn vào kịch bản", command=_insert_only).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="Mở ngay & Chèn lệnh", command=_open_and_insert).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="Hủy", command=win.destroy).pack(side=tk.RIGHT, padx=4)
 
     def open_file_target_dialog(self):
         win = tk.Toplevel(self.root)
