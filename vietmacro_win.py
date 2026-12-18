@@ -27,22 +27,82 @@ except Exception:
     keyboard = None
 
 
-DEFAULT_SCRIPT = """# Kịch bản mẫu VietMacro Studio cho Windows (v4.4)
-# Mẹo: Bấm nút "Chuyển cửa sổ" để chọn nhanh các thư mục/file đang mở sẵn!
-# Ví dụ quy trình copy-paste giữa 2 thư mục đang hoạt động:
-# CHUYEN_CUA_SO "ThuMucNguon"
-# CHO 500
-# TO_HOP_PHIM "ctrl+a" lap=1 cho_sau_ms=200
-# TO_HOP_PHIM "ctrl+c" lap=1 cho_sau_ms=300
-# CHUYEN_CUA_SO "ThuMucDich"
-# CHO 500
-# TO_HOP_PHIM "ctrl+v" lap=1 cho_sau_ms=500
-GHI_LOG "San sang chay kich ban v4.4."
+DEFAULT_SCRIPT = """# Kịch bản mẫu VietMacro Studio cho Windows (v4.5)
+# Mẹo: Nhấn F12 Ở BẤT KỲ CỬA SỔ/TAB NÀO để dừng khẩn cấp ngay lập tức!
+# Mẹo: Bấm nút "Xử lý lỗi" trên thanh công cụ để chèn NHAN và quy tắc lặp lại bước khi lỗi.
+
+NHAN BUOC_1
+CHUYEN_CUA_SO "DuLieu" cho_sau_ms=400 loi=dung
+# Nếu lỗi ở bước dưới sẽ quay lại lặp từ BUOC_1 tối đa 2 lần, quá số lần sẽ dừng:
+# MO_TEP "C:\\DuLieu\\bao_cao.xlsx" loi=nhay nhan=BUOC_1 thu_lai=2 cho_thu_lai_ms=1000
+GHI_LOG "San sang chay kich ban v4.5."
 """
 
 
+# Bảng màu giao diện v4.5
+COLORS = {
+    "bg": "#F1F5F9",           # Nền tổng thể xám xanh dịu
+    "panel": "#FFFFFF",        # Nền khung card trắng
+    "toolbar": "#E2E8F0",      # Thanh công cụ
+    "text": "#0F172A",         # Chữ chính đậm
+    "muted": "#475569",        # Chữ phụ
+    "border": "#CBD5E1",       # Viền nhẹ
+    "home": "#2563EB",         # Xanh dương - Home
+    "home_hover": "#1D4ED8",
+    "pause": "#475569",        # Xám đậm - Tạm dừng
+    "pause_hover": "#334155",
+    "stop": "#DC2626",         # Đỏ - Dừng khẩn cấp F12
+    "stop_hover": "#B91C1C",
+    "click": "#059669",        # Xanh lá - Nhấp chuột F9
+    "click_hover": "#047857",
+    "key": "#7C3AED",          # Tím - Bàn phím
+    "key_hover": "#6D28D9",
+    "win": "#D97706",          # Cam - Chuyển cửa sổ
+    "win_hover": "#B45309",
+    "file": "#0284C7",         # Xanh da trời - Mở file
+    "file_hover": "#0369A1",
+    "web": "#0D9488",          # Xanh ngọc - Mở link web
+    "web_hover": "#0F766E",
+    "img": "#4F46E5",          # Indigo - Tìm hình ảnh
+    "img_hover": "#4338CA",
+    "err": "#EA580C",          # Cam đỏ - Xử lý lỗi
+    "err_hover": "#C2410C",
+    "editor_bg": "#0F172A",    # Nền trình soạn thảo tối dễ nhìn code
+    "editor_fg": "#E2E8F0",
+    "log_bg": "#1E293B",       # Nền nhật ký
+    "log_fg": "#94A3B8",
+}
+
+
+class StepExecutionError(RuntimeError):
+    pass
+
+
+def make_color_button(parent, text, bg, hover_bg, command, fg="#FFFFFF", padx=10, pady=5, font=("Segoe UI", 9, "bold")):
+    """Tạo nút có màu sắc riêng và hiệu ứng hover mượt mà."""
+    btn = tk.Button(
+        parent,
+        text=text,
+        command=command,
+        bg=bg,
+        fg=fg,
+        activebackground=hover_bg,
+        activeforeground=fg,
+        relief=tk.FLAT,
+        bd=0,
+        padx=padx,
+        pady=pady,
+        font=font,
+        cursor="hand2",
+        highlightthickness=0,
+    )
+    btn.bind("<Enter>", lambda e: btn.configure(bg=hover_bg))
+    btn.bind("<Leave>", lambda e: btn.configure(bg=bg))
+    return btn
+
+
 def list_open_windows():
-    """Lấy danh sách tiêu đề các cửa sổ đang mở trên Windows bằng ctypes (không cần cài thêm thư viện)."""
+    """Lấy danh sách tiêu đề các cửa sổ đang mở trên Windows bằng ctypes."""
     titles = []
     if not sys.platform.startswith("win") or ctypes is None:
         return titles
@@ -110,17 +170,42 @@ def activate_window_by_title(query_title):
     if not hwnd:
         return False, ""
 
-    # Nếu cửa sổ đang bị thu nhỏ xuống taskbar (SW_RESTORE = 9)
     if user32.IsIconic(hwnd):
-        user32.ShowWindow(hwnd, 9)
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
     else:
         user32.ShowWindow(hwnd, 5)  # SW_SHOW
 
-    # Mẹo vượt chặn focus của Windows: nhấp nhẹ phím Alt ảo trước SetForegroundWindow
     user32.keybd_event(0x12, 0, 0, 0)  # Alt down
     user32.SetForegroundWindow(hwnd)
     user32.keybd_event(0x12, 0, 2, 0)  # Alt up
     return True, found["title"]
+
+
+def _extract_error_policy(rest):
+    """Tách tham số điều khiển lỗi: loi=dung|bo_qua|nhay thu_lai=2 cho_thu_lai_ms=800 nhan=TEN"""
+    policy = {
+        "loi": "dung",
+        "thu_lai": 0,
+        "cho_thu_lai_ms": 800.0,
+        "nhan": "",
+    }
+    kept = []
+    for tok in rest:
+        if "=" in tok and tok.split("=", 1)[0].strip() in policy:
+            k, v = tok.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"')
+            if k == "thu_lai":
+                policy[k] = max(0, int(float(v)))
+            elif k == "cho_thu_lai_ms":
+                policy[k] = max(0.0, float(v))
+            elif k == "loi":
+                policy[k] = v.lower()
+            else:
+                policy[k] = v
+        else:
+            kept.append(tok)
+    return kept, policy
 
 
 class MacroEngine:
@@ -131,13 +216,18 @@ class MacroEngine:
         self.stop_event = threading.Event()
         self.pause_event = threading.Event()
         self.pause_event.set()
+        self.is_running = False
         self.variables = {}
 
     def stop(self):
+        if self.is_running:
+            self.log("[F12] Đã nhận lệnh DỪNG KHẨN CẤP!")
         self.stop_event.set()
         self.pause_event.set()
 
     def toggle_pause(self):
+        if not self.is_running:
+            return
         if self.pause_event.is_set():
             self.pause_event.clear()
             self.set_status("Trạng thái: Đang tạm dừng")
@@ -220,8 +310,7 @@ class MacroEngine:
             self.log("[CẢNH BÁO] Chưa cài thư viện pyautogui.")
             return None
         if not os.path.exists(img_path):
-            self.log(f"[LỖI] Không tìm thấy tệp ảnh mẫu: {img_path}")
-            return None
+            raise StepExecutionError(f"Không tìm thấy tệp ảnh mẫu: {img_path}")
 
         deadline = time.time() + max(0.2, float(timeout_ms) / 1000.0)
         use_conf = True
@@ -287,14 +376,21 @@ class MacroEngine:
     def run_script(self, script_text, repeat_count=1, speed=1.0):
         self.stop_event.clear()
         self.pause_event.set()
+        self.is_running = True
         self.variables = {}
         speed = max(0.1, float(speed))
+
         lines = []
+        labels = {}
         for ln in script_text.splitlines():
             s = ln.strip()
             if not s or s.startswith("#"):
                 continue
-            lines.append(self._normalize_line(s))
+            norm = self._normalize_line(s)
+            lines.append(norm)
+            parts = re.findall(r'"[^"]*"|\S+', norm)
+            if parts and parts[0].upper() == "NHAN" and len(parts) >= 2:
+                labels[parts[1].strip()] = len(lines) - 1
 
         try:
             loops_total = int(repeat_count)
@@ -309,20 +405,64 @@ class MacroEngine:
                     break
 
                 self.set_status(f"Trạng thái: Đang chạy (Lượt {iteration})")
-                for idx, line in enumerate(lines, start=1):
+                retry_counts = {}
+                idx = 0
+                while idx < len(lines):
                     if self.stop_event.is_set():
                         break
                     self.pause_event.wait()
                     if self.stop_event.is_set():
                         break
 
-                    if line == "KET_THUC_LAP":
+                    line = lines[idx]
+                    line_no = idx + 1
+                    parts = re.findall(r'"[^"]*"|\S+', line)
+                    if not parts:
+                        idx += 1
                         continue
+                    cmd = parts[0].upper()
 
-                    self._execute_line(idx, line, speed)
+                    if cmd in ("KET_THUC_LAP", "NHAN"):
+                        idx += 1
+                        continue
+                    if cmd == "KET_THUC":
+                        self.log(f"[Dòng {line_no}] Gặp lệnh KET_THUC.")
+                        idx = len(lines)
+                        break
+
+                    rest, policy = _extract_error_policy(parts[1:])
+                    try:
+                        self._execute_line(line_no, cmd, rest, speed)
+                        retry_counts.pop(idx, None)
+                        idx += 1
+                    except Exception as exc:
+                        self.log(f"[LỖI Dòng {line_no}] {exc}")
+                        if policy["loi"] == "bo_qua":
+                            self.log(f"[Xử lý lỗi] Bỏ qua dòng {line_no} và chạy tiếp.")
+                            idx += 1
+                        elif policy["loi"] == "nhay" and policy["nhan"] in labels:
+                            used = retry_counts.get(idx, 0)
+                            max_retry = policy["thu_lai"]
+                            if max_retry == 0 or used < max_retry:
+                                retry_counts[idx] = used + 1
+                                target_lbl = policy["nhan"]
+                                self.log(
+                                    f"[Xử lý lỗi] Lặp lại từ nhãn '{target_lbl}' "
+                                    f"(lần {retry_counts[idx]}/{max_retry if max_retry > 0 else '∞'})..."
+                                )
+                                self._wait_interruptible((policy["cho_thu_lai_ms"] / 1000.0) / speed)
+                                idx = labels[target_lbl]
+                            else:
+                                self.log(f"[Xử lý lỗi] Đã vượt quá {max_retry} lần lặp lại. Dừng kịch bản.")
+                                self.stop_event.set()
+                                break
+                        else:
+                            self.log("[Xử lý lỗi] Dừng kịch bản ngay.")
+                            self.stop_event.set()
+                            break
 
             if self.stop_event.is_set():
-                self.set_status("Trạng thái: Đã dừng bởi người dùng")
+                self.set_status("Trạng thái: Đã dừng")
                 self.log("Kịch bản đã dừng.")
             else:
                 self.set_status("Trạng thái: Hoàn tất")
@@ -331,15 +471,10 @@ class MacroEngine:
             self.set_status("Trạng thái: Lỗi thực thi")
             self.log(f"Lỗi tại kịch bản: {exc}")
         finally:
+            self.is_running = False
             self.on_finish()
 
-    def _execute_line(self, line_no, line, speed):
-        parts = re.findall(r'"[^"]*"|\S+', line)
-        if not parts:
-            return
-        cmd = parts[0].upper()
-        rest = parts[1:]
-
+    def _execute_line(self, line_no, cmd, rest, speed):
         if cmd == "CHO":
             ms = float(rest[0]) if rest else 500
             self.log(f"[Dòng {line_no}] Chờ {int(ms)} ms")
@@ -359,14 +494,11 @@ class MacroEngine:
                 self.log(f"[Dòng {line_no}] Đã chuyển sang cửa sổ đang mở: {matched_title}")
             elif fallback_path:
                 self.log(f"[Dòng {line_no}] Chưa thấy cửa sổ '{target_title}', đang mở đường dẫn: {fallback_path}")
-                try:
-                    self._open_windows_target(fallback_path)
-                    self._wait_interruptible(1.0)
-                    activate_window_by_title(target_title)
-                except Exception as exc:
-                    self.log(f"[LỖI] Không mở được đường dẫn dự phòng: {exc}")
+                self._open_windows_target(fallback_path)
+                self._wait_interruptible(1.0)
+                activate_window_by_title(target_title)
             else:
-                self.log(f"[Dòng {line_no}] KHÔNG tìm thấy cửa sổ đang mở nào chứa: '{target_title}'")
+                raise StepExecutionError(f"Không tìm thấy cửa sổ đang mở chứa: '{target_title}'")
 
             if wait_after_ms > 0:
                 self._wait_interruptible((wait_after_ms / 1000.0) / speed)
@@ -417,7 +549,7 @@ class MacroEngine:
                     else:
                         pyautogui.click(button=button)
             else:
-                self.log(f"[Dòng {line_no}] KHÔNG thấy hình: {img_path}")
+                raise StepExecutionError(f"Không thấy hình ảnh trên màn hình: {img_path}")
 
         elif cmd == "TIM_HINH_MO_TAB":
             p = self._parse_kv(rest)
@@ -438,7 +570,7 @@ class MacroEngine:
                     if pyautogui:
                         pyautogui.hotkey("ctrl", "t")
             else:
-                self.log(f"[Dòng {line_no}] KHÔNG thấy hình: {img_path}")
+                raise StepExecutionError(f"Không thấy hình ảnh trên màn hình: {img_path}")
 
         elif cmd == "GO_VAN_BAN":
             raw_txt = rest[0] if rest else '""'
@@ -549,13 +681,15 @@ class MacroEngine:
 class VietMacroWindowsApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("VietMacro Studio v4.4 - Phần Mềm Tự Động Hóa Trên Windows")
-        self.root.geometry("1160x700")
+        self.root.title("VietMacro Studio v4.5 - Tự Động Hóa Windows")
+        self.root.geometry("1200x720")
+        self.root.configure(bg=COLORS["bg"])
         self.current_file = None
         self.recording = False
         self.recorded_lines = []
         self._mouse_listener = None
         self._key_listener = None
+        self._global_f12_listener = None
 
         self.engine = MacroEngine(
             log_callback=self.append_log,
@@ -563,36 +697,103 @@ class VietMacroWindowsApp:
             on_finish_callback=self._on_run_finished
         )
 
+        self._setup_styles()
         self._build_ui()
         self._bind_shortcuts()
+        self._start_global_f12_listener()
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.editor.insert("1.0", DEFAULT_SCRIPT)
+
+    def _setup_styles(self):
+        style = ttk.Style()
+        try:
+            style.theme_use("clam")
+        except Exception:
+            pass
+        style.configure("TFrame", background=COLORS["bg"])
+        style.configure("Card.TFrame", background=COLORS["panel"])
+        style.configure("TLabel", background=COLORS["bg"], foreground=COLORS["text"], font=("Segoe UI", 9))
+        style.configure("TLabelframe", background=COLORS["panel"], bordercolor=COLORS["border"])
+        style.configure("TLabelframe.Label", background=COLORS["panel"], foreground=COLORS["text"], font=("Segoe UI", 9, "bold"))
+        style.configure("TEntry", padding=3)
+        style.configure("TCombobox", padding=3)
+
+    def _start_global_f12_listener(self):
+        """Lắng nghe phím F12 toàn hệ thống để dừng kịch bản dù đang ở bất kỳ tab/cửa sổ nào."""
+        if not keyboard:
+            return
+
+        def _on_global_press(key):
+            try:
+                if key == keyboard.Key.f12:
+                    self.root.after(0, self.stop_script)
+            except Exception:
+                pass
+
+        try:
+            self._global_f12_listener = keyboard.Listener(on_press=_on_global_press)
+            self._global_f12_listener.daemon = True
+            self._global_f12_listener.start()
+        except Exception as exc:
+            self.append_log(f"[LƯU Ý] Không khởi động được phím tắt F12 toàn cục: {exc}")
+
+    def _on_close(self):
+        self.engine.stop()
+        if self._global_f12_listener:
+            try:
+                self._global_f12_listener.stop()
+            except Exception:
+                pass
+        if self._mouse_listener:
+            try:
+                self._mouse_listener.stop()
+            except Exception:
+                pass
+        if self._key_listener:
+            try:
+                self._key_listener.stop()
+            except Exception:
+                pass
+        self.root.destroy()
 
     def _get_cursor_xy(self):
         if pyautogui:
             pt = pyautogui.position()
             return int(pt.x), int(pt.y)
-        x = self.root.winfo_pointerx()
-        y = self.root.winfo_pointery()
-        return int(x), int(y)
+        return int(self.root.winfo_pointerx()), int(self.root.winfo_pointery())
 
     def capture_point_with_hotkey(self, on_captured, hotkey_label="F9"):
         picker = tk.Toplevel(self.root)
-        picker.title(f"Bắt tọa độ nhấp chuột (Phím tắt: {hotkey_label})")
+        picker.title(f"Bắt tọa độ nhấp chuột ({hotkey_label})")
         picker.geometry("420x195")
         picker.attributes("-topmost", True)
         picker.transient(self.root)
+        picker.configure(bg=COLORS["panel"])
 
         coord_var = tk.StringVar(value="X: 0 | Y: 0")
         done = {"value": False}
         listener_holder = {"kb": None}
 
-        ttk.Label(
+        tk.Label(
             picker,
             text=f"1. Di chuyển con trỏ chuột đến vị trí cần nhấn.\n2. Nhấn phím [{hotkey_label}] (hoặc bấm nút chốt bên dưới).",
-            padding=(12, 10, 12, 4)
+            bg=COLORS["panel"],
+            fg=COLORS["text"],
+            font=("Segoe UI", 9),
+            justify=tk.LEFT,
+            padx=12,
+            pady=10,
         ).pack(anchor=tk.W)
 
-        ttk.Label(picker, textvariable=coord_var, font=("Consolas", 14, "bold"), padding=(12, 4)).pack(anchor=tk.W)
+        tk.Label(
+            picker,
+            textvariable=coord_var,
+            bg=COLORS["panel"],
+            fg=COLORS["click"],
+            font=("Consolas", 14, "bold"),
+            padx=12,
+            pady=4,
+        ).pack(anchor=tk.W)
 
         def _finish_pick(cx, cy):
             if done["value"]:
@@ -634,7 +835,7 @@ class VietMacroWindowsApp:
         picker.bind("<F9>", lambda e: _finish_pick(*self._get_cursor_xy()))
         picker.bind("<Escape>", lambda e: picker.destroy())
 
-        def _on_close():
+        def _on_close_p():
             done["value"] = True
             if listener_holder["kb"]:
                 try:
@@ -643,32 +844,33 @@ class VietMacroWindowsApp:
                     pass
             picker.destroy()
 
-        picker.protocol("WM_DELETE_WINDOW", _on_close)
+        picker.protocol("WM_DELETE_WINDOW", _on_close_p)
 
-        btns = ttk.Frame(picker, padding=10)
+        btns = tk.Frame(picker, bg=COLORS["panel"], padx=10, pady=10)
         btns.pack(fill=tk.X, side=tk.BOTTOM)
-        ttk.Button(btns, text=f"Chốt tọa độ ({hotkey_label})", command=lambda: _finish_pick(*self._get_cursor_xy())).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="Hủy (Esc)", command=_on_close).pack(side=tk.RIGHT, padx=4)
+        make_color_button(btns, f"Chốt tọa độ ({hotkey_label})", COLORS["click"], COLORS["click_hover"], lambda: _finish_pick(*self._get_cursor_xy())).pack(side=tk.LEFT, padx=4)
+        make_color_button(btns, "Hủy (Esc)", COLORS["pause"], COLORS["pause_hover"], _on_close_p).pack(side=tk.RIGHT, padx=4)
 
         _update_live()
 
     def open_click_builder_dialog(self):
         win = tk.Toplevel(self.root)
-        win.title("Công cụ Nhấp chuột (Phím tắt bắt vị trí: F9)")
+        win.title("Công cụ Nhấp chuột (F9)")
         win.geometry("460x235")
         win.transient(self.root)
         win.grab_set()
+        win.configure(bg=COLORS["panel"])
 
         x_var = tk.StringVar(value="500")
         y_var = tk.StringVar(value="500")
         btn_var = tk.StringVar(value="trai")
         click_type_var = tk.StringVar(value="don")
 
-        row1 = ttk.Frame(win, padding=(12, 12, 12, 6))
+        row1 = tk.Frame(win, bg=COLORS["panel"], padx=12, pady=12)
         row1.pack(fill=tk.X)
-        ttk.Label(row1, text="Tọa độ X:").pack(side=tk.LEFT)
+        tk.Label(row1, text="Tọa độ X:", bg=COLORS["panel"], fg=COLORS["text"]).pack(side=tk.LEFT)
         ttk.Entry(row1, textvariable=x_var, width=8).pack(side=tk.LEFT, padx=(4, 14))
-        ttk.Label(row1, text="Tọa độ Y:").pack(side=tk.LEFT)
+        tk.Label(row1, text="Tọa độ Y:", bg=COLORS["panel"], fg=COLORS["text"]).pack(side=tk.LEFT)
         ttk.Entry(row1, textvariable=y_var, width=8).pack(side=tk.LEFT, padx=(4, 12))
 
         def _start_pick():
@@ -679,24 +881,17 @@ class VietMacroWindowsApp:
                     y_var.set(str(cy))
                     win.deiconify()
                     win.lift()
-                    self.append_log(f"Đã bắt vị trí nhấp chuột bằng phím tắt F9: X={cx}, Y={cy}")
+                    self.append_log(f"Đã bắt vị trí nhấp chuột (F9): X={cx}, Y={cy}")
             self.capture_point_with_hotkey(_after_pick, hotkey_label="F9")
 
-        ttk.Button(row1, text="Lấy vị trí (F9)", command=_start_pick).pack(side=tk.LEFT)
+        make_color_button(row1, "Lấy vị trí (F9)", COLORS["click"], COLORS["click_hover"], _start_pick, padx=8, pady=4).pack(side=tk.LEFT)
 
-        row2 = ttk.Frame(win, padding=(12, 6, 12, 6))
+        row2 = tk.Frame(win, bg=COLORS["panel"], padx=12, pady=6)
         row2.pack(fill=tk.X)
-        ttk.Label(row2, text="Nút chuột:").pack(side=tk.LEFT)
+        tk.Label(row2, text="Nút chuột:", bg=COLORS["panel"], fg=COLORS["text"]).pack(side=tk.LEFT)
         ttk.Combobox(row2, textvariable=btn_var, values=["trai", "phai", "giua"], width=8, state="readonly").pack(side=tk.LEFT, padx=(4, 16))
-        ttk.Label(row2, text="Kiểu nhấp:").pack(side=tk.LEFT)
+        tk.Label(row2, text="Kiểu nhấp:", bg=COLORS["panel"], fg=COLORS["text"]).pack(side=tk.LEFT)
         ttk.Combobox(row2, textvariable=click_type_var, values=["don", "dup"], width=8, state="readonly").pack(side=tk.LEFT, padx=4)
-
-        ttk.Label(
-            win,
-            text='Mẹo: Bấm "Lấy vị trí (F9)", đưa chuột vào đúng chỗ cần nhấn rồi bấm F9.',
-            foreground="#444444",
-            padding=(12, 4)
-        ).pack(anchor=tk.W)
 
         def _insert_click():
             xv = x_var.get().strip() or "0"
@@ -706,10 +901,113 @@ class VietMacroWindowsApp:
             self.append_log(f"Đã chèn lệnh nhấp chuột tại ({xv}, {yv})")
             win.destroy()
 
-        btns = ttk.Frame(win, padding=12)
+        btns = tk.Frame(win, bg=COLORS["panel"], padx=12, pady=12)
         btns.pack(fill=tk.X, side=tk.BOTTOM)
-        ttk.Button(btns, text="Chèn lệnh vào kịch bản", command=_insert_click).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="Hủy", command=win.destroy).pack(side=tk.RIGHT, padx=4)
+        make_color_button(btns, "Chèn lệnh vào kịch bản", COLORS["click"], COLORS["click_hover"], _insert_click).pack(side=tk.LEFT, padx=4)
+        make_color_button(btns, "Hủy", COLORS["pause"], COLORS["pause_hover"], win.destroy).pack(side=tk.RIGHT, padx=4)
+
+    def open_error_handler_dialog(self):
+        """Hộp thoại thiết lập Xử lý lỗi: chèn nhãn bước (NHAN) hoặc quy tắc lặp lại/dừng khi lỗi."""
+        win = tk.Toplevel(self.root)
+        win.title("Thiết lập Xử lý lỗi (Lặp lại bước trước / Dừng)")
+        win.geometry("540x325")
+        win.transient(self.root)
+        win.grab_set()
+        win.configure(bg=COLORS["panel"])
+
+        mode_var = tk.StringVar(value="policy")
+        label_name_var = tk.StringVar(value="BUOC_1")
+        action_var = tk.StringVar(value="nhay")
+        retry_var = tk.StringVar(value="2")
+        delay_var = tk.StringVar(value="1000")
+
+        tk.Label(
+            win,
+            text="Chọn thao tác cần chèn vào kịch bản:",
+            bg=COLORS["panel"],
+            fg=COLORS["text"],
+            font=("Segoe UI", 10, "bold"),
+            padx=12,
+            pady=10,
+        ).pack(anchor=tk.W)
+
+        f_mode = tk.Frame(win, bg=COLORS["panel"], padx=12)
+        f_mode.pack(fill=tk.X)
+        tk.Radiobutton(
+            f_mode,
+            text="1. Gắn thẻ đánh dấu bước (NHAN) để lát nữa lỗi có thể quay lại",
+            variable=mode_var,
+            value="label",
+            bg=COLORS["panel"],
+            fg=COLORS["text"],
+            activebackground=COLORS["panel"],
+            font=("Segoe UI", 9),
+        ).pack(anchor=tk.W, pady=2)
+        tk.Radiobutton(
+            f_mode,
+            text="2. Chèn quy tắc khi dòng lệnh bị lỗi (nối vào cuối dòng lệnh)",
+            variable=mode_var,
+            value="policy",
+            bg=COLORS["panel"],
+            fg=COLORS["text"],
+            activebackground=COLORS["panel"],
+            font=("Segoe UI", 9),
+        ).pack(anchor=tk.W, pady=2)
+
+        f_detail = tk.Frame(win, bg=COLORS["bg"], padx=12, pady=10, highlightthickness=1, highlightbackground=COLORS["border"])
+        f_detail.pack(fill=tk.X, padx=12, pady=8)
+
+        r1 = tk.Frame(f_detail, bg=COLORS["bg"])
+        r1.pack(fill=tk.X, pady=4)
+        tk.Label(r1, text="Tên nhãn bước:", bg=COLORS["bg"], fg=COLORS["text"], width=18, anchor=tk.W).pack(side=tk.LEFT)
+        ttk.Entry(r1, textvariable=label_name_var, width=20).pack(side=tk.LEFT, padx=4)
+
+        r2 = tk.Frame(f_detail, bg=COLORS["bg"])
+        r2.pack(fill=tk.X, pady=4)
+        tk.Label(r2, text="Khi gặp lỗi thì:", bg=COLORS["bg"], fg=COLORS["text"], width=18, anchor=tk.W).pack(side=tk.LEFT)
+        ttk.Combobox(r2, textvariable=action_var, values=["nhay", "dung", "bo_qua"], width=12, state="readonly").pack(side=tk.LEFT, padx=4)
+        tk.Label(r2, text="(nhay = quay lại nhãn)", bg=COLORS["bg"], fg=COLORS["muted"]).pack(side=tk.LEFT, padx=4)
+
+        r3 = tk.Frame(f_detail, bg=COLORS["bg"])
+        r3.pack(fill=tk.X, pady=4)
+        tk.Label(r3, text="Số lần lặp lại tối đa:", bg=COLORS["bg"], fg=COLORS["text"], width=18, anchor=tk.W).pack(side=tk.LEFT)
+        ttk.Entry(r3, textvariable=retry_var, width=6).pack(side=tk.LEFT, padx=4)
+        tk.Label(r3, text="Chờ (ms):", bg=COLORS["bg"], fg=COLORS["text"]).pack(side=tk.LEFT, padx=(12, 4))
+        ttk.Entry(r3, textvariable=delay_var, width=8).pack(side=tk.LEFT)
+
+        tk.Label(
+            win,
+            text="Mẹo: Để chèn quy tắc cho 1 dòng, hãy đặt con trỏ ở cuối dòng lệnh đó rồi bấm nút này.",
+            bg=COLORS["panel"],
+            fg=COLORS["muted"],
+            font=("Segoe UI", 8, "italic"),
+            padx=12,
+        ).pack(anchor=tk.W)
+
+        def _insert_err():
+            lbl = re.sub(r"\s+", "_", label_name_var.get().strip()) or "BUOC_1"
+            if mode_var.get() == "label":
+                snippet = f"NHAN {lbl}\n"
+                self.insert_snippet(snippet)
+                self.append_log(f"Đã chèn nhãn bước: {lbl}")
+            else:
+                act = action_var.get()
+                if act == "nhay":
+                    rep = retry_var.get().strip() or "2"
+                    dl = delay_var.get().strip() or "1000"
+                    snippet = f" loi=nhay nhan={lbl} thu_lai={rep} cho_thu_lai_ms={dl}"
+                elif act == "bo_qua":
+                    snippet = " loi=bo_qua"
+                else:
+                    snippet = " loi=dung"
+                self.insert_snippet(snippet)
+                self.append_log(f"Đã chèn quy tắc xử lý lỗi:{snippet}")
+            win.destroy()
+
+        btns = tk.Frame(win, bg=COLORS["panel"], padx=12, pady=10)
+        btns.pack(fill=tk.X, side=tk.BOTTOM)
+        make_color_button(btns, "Chèn vào kịch bản", COLORS["err"], COLORS["err_hover"], _insert_err).pack(side=tk.LEFT, padx=4)
+        make_color_button(btns, "Hủy", COLORS["pause"], COLORS["pause_hover"], win.destroy).pack(side=tk.RIGHT, padx=4)
 
     def open_keyboard_dialog(self):
         win = tk.Toplevel(self.root)
@@ -717,6 +1015,7 @@ class VietMacroWindowsApp:
         win.geometry("565x395")
         win.transient(self.root)
         win.grab_set()
+        win.configure(bg=COLORS["panel"])
 
         mode_var = tk.StringVar(value="combo")
         text_var = tk.StringVar(value="Nội dung cần thêm")
@@ -739,7 +1038,7 @@ class VietMacroWindowsApp:
         ttk.Radiobutton(mode_box, text="Gõ chữ / Thêm trường dữ liệu", variable=mode_var, value="text").pack(side=tk.LEFT, padx=(0, 14))
         ttk.Radiobutton(mode_box, text="Bấm 1 phím đơn", variable=mode_var, value="key").pack(side=tk.LEFT)
 
-        combo_box = ttk.Labelframe(win, text="2. Thiết lập kết hợp các nút (ví dụ: Ctrl + S, Ctrl + Shift + S, Ctrl + V)", padding=10)
+        combo_box = ttk.Labelframe(win, text="2. Thiết lập kết hợp các nút (Ctrl+S, Ctrl+Shift+S, Ctrl+V...)", padding=10)
         combo_box.pack(fill=tk.X, padx=12, pady=4)
 
         mod_row = ttk.Frame(combo_box)
@@ -782,7 +1081,7 @@ class VietMacroWindowsApp:
         ]:
             ttk.Button(preset_row, text=label, command=lambda p=preset: _apply_preset(p)).pack(side=tk.LEFT, padx=2)
 
-        text_box = ttk.Labelframe(win, text="3. Gõ chữ / Nhập trường dữ liệu (dùng \\n để xuống dòng, \\t để sang Tab)", padding=10)
+        text_box = ttk.Labelframe(win, text="3. Gõ chữ / Nhập trường dữ liệu (\\n xuống dòng, \\t sang Tab)", padding=10)
         text_box.pack(fill=tk.X, padx=12, pady=4)
 
         t_row1 = ttk.Frame(text_box)
@@ -800,12 +1099,12 @@ class VietMacroWindowsApp:
             width=16,
             state="readonly"
         ).pack(side=tk.LEFT, padx=6)
-        ttk.Label(t_row2, text="(dan_clipboard: hỗ trợ tiếng Việt có dấu)", foreground="#444444").pack(side=tk.LEFT)
+        ttk.Label(t_row2, text="(dan_clipboard: hỗ trợ tiếng Việt có dấu)").pack(side=tk.LEFT)
 
-        extra_box = ttk.Frame(win, padding=(12, 6, 12, 4))
+        extra_box = tk.Frame(win, bg=COLORS["panel"], padx=12, pady=6)
         extra_box.pack(fill=tk.X)
 
-        ttk.Label(extra_box, text="Phím đơn:").pack(side=tk.LEFT)
+        tk.Label(extra_box, text="Phím đơn:", bg=COLORS["panel"], fg=COLORS["text"]).pack(side=tk.LEFT)
         single_keys = [
             "enter", "tab", "escape", "space", "backspace", "delete",
             "home", "end", "pageup", "pagedown", "up", "down", "left", "right",
@@ -813,10 +1112,10 @@ class VietMacroWindowsApp:
         ]
         ttk.Combobox(extra_box, textvariable=single_key_var, values=single_keys, width=11).pack(side=tk.LEFT, padx=(4, 14))
 
-        ttk.Label(extra_box, text="Số lần lặp:").pack(side=tk.LEFT)
+        tk.Label(extra_box, text="Số lần lặp:", bg=COLORS["panel"], fg=COLORS["text"]).pack(side=tk.LEFT)
         ttk.Entry(extra_box, textvariable=repeat_var, width=6).pack(side=tk.LEFT, padx=(4, 14))
 
-        ttk.Label(extra_box, text="Chờ sau (ms):").pack(side=tk.LEFT)
+        tk.Label(extra_box, text="Chờ sau (ms):", bg=COLORS["panel"], fg=COLORS["text"]).pack(side=tk.LEFT)
         ttk.Entry(extra_box, textvariable=wait_after_var, width=8).pack(side=tk.LEFT, padx=4)
 
         def _build_combo_string():
@@ -860,32 +1159,35 @@ class VietMacroWindowsApp:
             self.append_log(log_msg)
             win.destroy()
 
-        btns = ttk.Frame(win, padding=10)
+        btns = tk.Frame(win, bg=COLORS["panel"], padx=10, pady=10)
         btns.pack(fill=tk.X, side=tk.BOTTOM)
-        ttk.Button(btns, text="Chèn vào kịch bản", command=_insert_keyboard_cmd).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="Hủy", command=win.destroy).pack(side=tk.RIGHT, padx=4)
+        make_color_button(btns, "Chèn vào kịch bản", COLORS["key"], COLORS["key_hover"], _insert_keyboard_cmd).pack(side=tk.LEFT, padx=4)
+        make_color_button(btns, "Hủy", COLORS["pause"], COLORS["pause_hover"], win.destroy).pack(side=tk.RIGHT, padx=4)
 
     def open_active_window_dialog(self):
-        """Hộp thoại chọn và chuyển qua lại giữa các thư mục/cửa sổ đang mở."""
         win = tk.Toplevel(self.root)
         win.title("Chuyển giữa các thư mục / cửa sổ đang mở")
         win.geometry("560x390")
         win.transient(self.root)
         win.grab_set()
+        win.configure(bg=COLORS["panel"])
 
-        ttk.Label(
+        tk.Label(
             win,
             text="Chọn thư mục hoặc cửa sổ đang mở trên Windows để đưa lên phía trước (tiện copy/paste):",
-            padding=(12, 10, 12, 4)
+            bg=COLORS["panel"],
+            fg=COLORS["text"],
+            padx=12,
+            pady=10,
         ).pack(anchor=tk.W)
 
-        list_frame = ttk.Frame(win, padding=(12, 4))
+        list_frame = tk.Frame(win, bg=COLORS["panel"], padx=12, pady=4)
         list_frame.pack(fill=tk.BOTH, expand=True)
 
         scrollbar = ttk.Scrollbar(list_frame)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
-        listbox = tk.Listbox(list_frame, font=("Segoe UI", 10), yscrollcommand=scrollbar.set, height=10)
+        listbox = tk.Listbox(list_frame, font=("Segoe UI", 10), yscrollcommand=scrollbar.set, height=10, selectbackground=COLORS["win"])
         listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.config(command=listbox.yview)
 
@@ -907,20 +1209,20 @@ class VietMacroWindowsApp:
 
         listbox.bind("<<ListboxSelect>>", _on_select)
 
-        edit_box = ttk.Frame(win, padding=(12, 6, 12, 2))
+        edit_box = tk.Frame(win, bg=COLORS["panel"], padx=12, pady=4)
         edit_box.pack(fill=tk.X)
-        ttk.Label(edit_box, text="Tên cửa sổ:").pack(side=tk.LEFT)
+        tk.Label(edit_box, text="Tên cửa sổ:", bg=COLORS["panel"], fg=COLORS["text"]).pack(side=tk.LEFT)
         ttk.Entry(edit_box, textvariable=selected_var).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6)
         ttk.Button(edit_box, text="Làm mới", command=_refresh_list).pack(side=tk.RIGHT)
 
-        opt_box = ttk.Frame(win, padding=(12, 4, 12, 2))
+        opt_box = tk.Frame(win, bg=COLORS["panel"], padx=12, pady=4)
         opt_box.pack(fill=tk.X)
-        ttk.Label(opt_box, text="Chờ sau khi chuyển (ms):").pack(side=tk.LEFT)
+        tk.Label(opt_box, text="Chờ sau khi chuyển (ms):", bg=COLORS["panel"], fg=COLORS["text"]).pack(side=tk.LEFT)
         ttk.Entry(opt_box, textvariable=wait_var, width=8).pack(side=tk.LEFT, padx=(6, 14))
 
-        fb_box = ttk.Frame(win, padding=(12, 4, 12, 6))
+        fb_box = tk.Frame(win, bg=COLORS["panel"], padx=12, pady=4)
         fb_box.pack(fill=tk.X)
-        ttk.Label(fb_box, text="Đường dẫn dự phòng (tùy chọn):").pack(side=tk.LEFT)
+        tk.Label(fb_box, text="Đường dẫn dự phòng:", bg=COLORS["panel"], fg=COLORS["text"]).pack(side=tk.LEFT)
         ttk.Entry(fb_box, textvariable=fallback_var).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6)
 
         def _browse_fallback():
@@ -959,20 +1261,20 @@ class VietMacroWindowsApp:
                     self.append_log(f"Đã chèn lệnh nhưng không đưa được '{title}' lên trước.")
                 win.destroy()
 
-        btns = ttk.Frame(win, padding=10)
+        btns = tk.Frame(win, bg=COLORS["panel"], padx=10, pady=10)
         btns.pack(fill=tk.X, side=tk.BOTTOM)
-        ttk.Button(btns, text="Chỉ chèn vào kịch bản", command=_insert_only).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="Chuyển ngay & Chèn lệnh", command=_focus_and_insert).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="Hủy", command=win.destroy).pack(side=tk.RIGHT, padx=4)
+        make_color_button(btns, "Chỉ chèn vào kịch bản", COLORS["win"], COLORS["win_hover"], _insert_only).pack(side=tk.LEFT, padx=4)
+        make_color_button(btns, "Chuyển ngay & Chèn", COLORS["click"], COLORS["click_hover"], _focus_and_insert).pack(side=tk.LEFT, padx=4)
+        make_color_button(btns, "Hủy", COLORS["pause"], COLORS["pause_hover"], win.destroy).pack(side=tk.RIGHT, padx=4)
 
         _refresh_list()
 
     def _build_ui(self):
-        top = ttk.Frame(self.root, padding=8)
-        top.pack(fill=tk.X)
+        # Thanh tiêu đề & công cụ chính có màu sắc phân nhóm
+        top_bar = tk.Frame(self.root, bg=COLORS["toolbar"], padx=10, pady=8, highlightthickness=1, highlightbackground=COLORS["border"])
+        top_bar.pack(fill=tk.X)
 
-        home_btn = ttk.Menubutton(top, text="Hôm ▾")
-        home_menu = tk.Menu(home_btn, tearoff=0)
+        home_menu = tk.Menu(self.root, tearoff=0, bg=COLORS["panel"], fg=COLORS["text"], font=("Segoe UI", 9))
         home_menu.add_command(label="Mới (Ctrl+N)", command=self.new_file)
         home_menu.add_command(label="Mở (Ctrl+O)", command=self.open_file)
         home_menu.add_command(label="Lưu (Ctrl+S)", command=self.save_file)
@@ -980,52 +1282,91 @@ class VietMacroWindowsApp:
         self._rec_menu_idx = home_menu.index(tk.END) + 1
         home_menu.add_command(label="Ghi thao tác (Ctrl+Q)", command=self.toggle_record)
         home_menu.add_command(label="Phát kịch bản (Ctrl+P)", command=self.play_script)
-        home_btn["menu"] = home_menu
-        home_btn.pack(side=tk.LEFT, padx=(0, 4))
         self.home_menu = home_menu
 
-        self.btn_pause = ttk.Button(top, text="Tạm dừng", command=self.toggle_pause)
-        self.btn_pause.pack(side=tk.LEFT, padx=2)
+        def _show_home_menu():
+            x = home_btn.winfo_rootx()
+            y = home_btn.winfo_rooty() + home_btn.winfo_height() + 2
+            home_menu.tk_popup(x, y)
 
-        ttk.Button(top, text="Dừng (F12)", command=self.stop_script).pack(side=tk.LEFT, padx=2)
+        home_btn = make_color_button(top_bar, "Home ▾", COLORS["home"], COLORS["home_hover"], _show_home_menu)
+        home_btn.pack(side=tk.LEFT, padx=(0, 6))
 
-        ttk.Separator(top, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
+        self.btn_pause = make_color_button(top_bar, "Tạm dừng", COLORS["pause"], COLORS["pause_hover"], self.toggle_pause)
+        self.btn_pause.pack(side=tk.LEFT, padx=3)
 
-        ttk.Button(top, text="Nhấp chuột (F9)", command=self.open_click_builder_dialog).pack(side=tk.LEFT, padx=2)
-        ttk.Button(top, text="Bàn phím", command=self.open_keyboard_dialog).pack(side=tk.LEFT, padx=2)
-        ttk.Button(top, text="Chuyển cửa sổ", command=self.open_active_window_dialog).pack(side=tk.LEFT, padx=2)
-        ttk.Button(top, text="Mở file", command=self.open_file_target_dialog).pack(side=tk.LEFT, padx=2)
-        ttk.Button(top, text="Mở link web", command=self.insert_or_open_web).pack(side=tk.LEFT, padx=2)
-        ttk.Button(top, text="Tìm hình ảnh", command=self.open_image_search_dialog).pack(side=tk.LEFT, padx=2)
+        make_color_button(top_bar, "Dừng (F12)", COLORS["stop"], COLORS["stop_hover"], self.stop_script).pack(side=tk.LEFT, padx=(3, 12))
 
-        opts = ttk.Frame(self.root, padding=(8, 0, 8, 6))
+        make_color_button(top_bar, "Nhấp chuột (F9)", COLORS["click"], COLORS["click_hover"], self.open_click_builder_dialog).pack(side=tk.LEFT, padx=3)
+        make_color_button(top_bar, "Bàn phím", COLORS["key"], COLORS["key_hover"], self.open_keyboard_dialog).pack(side=tk.LEFT, padx=3)
+        make_color_button(top_bar, "Chuyển cửa sổ", COLORS["win"], COLORS["win_hover"], self.open_active_window_dialog).pack(side=tk.LEFT, padx=3)
+        make_color_button(top_bar, "Mở file", COLORS["file"], COLORS["file_hover"], self.open_file_target_dialog).pack(side=tk.LEFT, padx=3)
+        make_color_button(top_bar, "Mở link web", COLORS["web"], COLORS["web_hover"], self.insert_or_open_web).pack(side=tk.LEFT, padx=3)
+        make_color_button(top_bar, "Tìm hình ảnh", COLORS["img"], COLORS["img_hover"], self.open_image_search_dialog).pack(side=tk.LEFT, padx=3)
+        make_color_button(top_bar, "Xử lý lỗi", COLORS["err"], COLORS["err_hover"], self.open_error_handler_dialog).pack(side=tk.LEFT, padx=3)
+
+        # Thanh tùy chọn gọn bên dưới
+        opts = tk.Frame(self.root, bg=COLORS["bg"], padx=10, pady=6)
         opts.pack(fill=tk.X)
 
-        ttk.Label(opts, text="Số lần lặp (0 = vô hạn):").pack(side=tk.LEFT)
+        tk.Label(opts, text="Số lần lặp (0 = vô hạn):", bg=COLORS["bg"], fg=COLORS["text"], font=("Segoe UI", 9)).pack(side=tk.LEFT)
         self.repeat_var = tk.StringVar(value="1")
         ttk.Entry(opts, textvariable=self.repeat_var, width=6).pack(side=tk.LEFT, padx=(4, 14))
 
-        ttk.Label(opts, text="Tốc độ:").pack(side=tk.LEFT)
+        tk.Label(opts, text="Tốc độ:", bg=COLORS["bg"], fg=COLORS["text"], font=("Segoe UI", 9)).pack(side=tk.LEFT)
         self.speed_var = tk.StringVar(value="1.0")
         ttk.Combobox(opts, textvariable=self.speed_var, values=["0.5", "1.0", "1.5", "2.0"], width=6, state="readonly").pack(side=tk.LEFT, padx=(4, 14))
 
-        ttk.Button(opts, text="+ Chờ 500ms", command=lambda: self.insert_snippet("CHO 500\n")).pack(side=tk.LEFT, padx=2)
+        make_color_button(opts, "+ Chờ 500ms", COLORS["pause"], COLORS["pause_hover"], lambda: self.insert_snippet("CHO 500\n"), padx=8, pady=3, font=("Segoe UI", 8, "bold")).pack(side=tk.LEFT, padx=2)
 
         paned = ttk.PanedWindow(self.root, orient=tk.VERTICAL)
-        paned.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
+        paned.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 6))
 
-        ed_frame = ttk.Labelframe(paned, text="Trình soạn thảo kịch bản (.vmcr)", padding=4)
-        self.editor = scrolledtext.ScrolledText(ed_frame, height=18, font=("Consolas", 11), undo=True)
+        ed_frame = ttk.Labelframe(paned, text="Trình soạn thảo kịch bản (.vmcr)", padding=6)
+        self.editor = scrolledtext.ScrolledText(
+            ed_frame,
+            height=18,
+            font=("Consolas", 11),
+            undo=True,
+            bg=COLORS["editor_bg"],
+            fg=COLORS["editor_fg"],
+            insertbackground="#38BDF8",
+            selectbackground="#2563EB",
+            relief=tk.FLAT,
+            bd=0,
+            padx=8,
+            pady=6,
+        )
         self.editor.pack(fill=tk.BOTH, expand=True)
         paned.add(ed_frame, weight=3)
 
-        log_frame = ttk.Labelframe(paned, text="Nhật ký thực thi", padding=4)
-        self.log_box = scrolledtext.ScrolledText(log_frame, height=8, font=("Consolas", 10), state=tk.DISABLED)
+        log_frame = ttk.Labelframe(paned, text="Nhật ký thực thi", padding=6)
+        self.log_box = scrolledtext.ScrolledText(
+            log_frame,
+            height=8,
+            font=("Consolas", 10),
+            state=tk.DISABLED,
+            bg=COLORS["log_bg"],
+            fg=COLORS["log_fg"],
+            relief=tk.FLAT,
+            bd=0,
+            padx=8,
+            pady=6,
+        )
         self.log_box.pack(fill=tk.BOTH, expand=True)
         paned.add(log_frame, weight=1)
 
-        self.status_var = tk.StringVar(value="Trạng thái: Sẵn sàng | Bắt vị trí nhấp: F9 | Dừng khẩn cấp: F12")
-        status_bar = ttk.Label(self.root, textvariable=self.status_var, relief=tk.SUNKEN, anchor=tk.W, padding=(8, 4))
+        self.status_var = tk.StringVar(value="Trạng thái: Sẵn sàng | Bắt vị trí: F9 | Dừng mọi cửa sổ: F12")
+        status_bar = tk.Label(
+            self.root,
+            textvariable=self.status_var,
+            bg=COLORS["editor_bg"],
+            fg="#38BDF8",
+            anchor=tk.W,
+            padx=12,
+            pady=6,
+            font=("Segoe UI", 9, "bold"),
+        )
         status_bar.pack(fill=tk.X, side=tk.BOTTOM)
 
     def _bind_shortcuts(self):
@@ -1043,7 +1384,7 @@ class VietMacroWindowsApp:
         self.root.bind("<F12>", lambda e: self.stop_script())
 
     def set_status(self, text):
-        self.root.after(0, lambda: self.status_var.set(f"{text} | Bắt vị trí: F9 | Dừng khẩn cấp: F12"))
+        self.root.after(0, lambda: self.status_var.set(f"{text} | Bắt vị trí: F9 | Dừng mọi cửa sổ: F12"))
 
     def append_log(self, text):
         ts = time.strftime("%H:%M:%S")
@@ -1064,9 +1405,10 @@ class VietMacroWindowsApp:
         win.geometry("510x165")
         win.transient(self.root)
         win.grab_set()
+        win.configure(bg=COLORS["panel"])
 
-        ttk.Label(win, text="Chọn hoặc nhập đường dẫn file (tài liệu, bảng tính, ảnh, .exe...):").pack(anchor=tk.W, padx=12, pady=(12, 4))
-        row = ttk.Frame(win)
+        tk.Label(win, text="Chọn hoặc nhập đường dẫn file (tài liệu, bảng tính, ảnh, .exe...):", bg=COLORS["panel"], fg=COLORS["text"]).pack(anchor=tk.W, padx=12, pady=(12, 4))
+        row = tk.Frame(win, bg=COLORS["panel"])
         row.pack(fill=tk.X, padx=12, pady=4)
         file_var = tk.StringVar()
         entry = ttk.Entry(row, textvariable=file_var)
@@ -1107,11 +1449,11 @@ class VietMacroWindowsApp:
                     self.append_log(f"Đã chèn lệnh nhưng không mở được ngay: {exc}")
             win.destroy()
 
-        btns = ttk.Frame(win, padding=10)
+        btns = tk.Frame(win, bg=COLORS["panel"], padx=10, pady=10)
         btns.pack(fill=tk.X, side=tk.BOTTOM)
-        ttk.Button(btns, text="Chỉ chèn vào kịch bản", command=_insert_only).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="Mở ngay & Chèn lệnh", command=_open_and_insert).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="Hủy", command=win.destroy).pack(side=tk.RIGHT, padx=4)
+        make_color_button(btns, "Chỉ chèn vào kịch bản", COLORS["file"], COLORS["file_hover"], _insert_only).pack(side=tk.LEFT, padx=4)
+        make_color_button(btns, "Mở ngay & Chèn", COLORS["click"], COLORS["click_hover"], _open_and_insert).pack(side=tk.LEFT, padx=4)
+        make_color_button(btns, "Hủy", COLORS["pause"], COLORS["pause_hover"], win.destroy).pack(side=tk.RIGHT, padx=4)
 
     def open_image_search_dialog(self):
         win = tk.Toplevel(self.root)
@@ -1119,11 +1461,11 @@ class VietMacroWindowsApp:
         win.geometry("540x375")
         win.transient(self.root)
         win.grab_set()
+        win.configure(bg=COLORS["panel"])
 
         pad = {"padx": 12, "pady": 4}
-
-        ttk.Label(win, text="1. Chọn ảnh mẫu cần tìm (.png / .jpg):").pack(anchor=tk.W, **pad)
-        img_frame = ttk.Frame(win)
+        tk.Label(win, text="1. Chọn ảnh mẫu cần tìm (.png / .jpg):", bg=COLORS["panel"], fg=COLORS["text"]).pack(anchor=tk.W, **pad)
+        img_frame = tk.Frame(win, bg=COLORS["panel"])
         img_frame.pack(fill=tk.X, padx=12)
         img_var = tk.StringVar()
         ttk.Entry(img_frame, textvariable=img_var).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
@@ -1138,26 +1480,25 @@ class VietMacroWindowsApp:
 
         ttk.Button(img_frame, text="Chọn ảnh...", command=_browse_img).pack(side=tk.RIGHT)
 
-        opt_frame = ttk.Frame(win)
+        opt_frame = tk.Frame(win, bg=COLORS["panel"])
         opt_frame.pack(fill=tk.X, padx=12, pady=6)
-        ttk.Label(opt_frame, text="Chờ tối đa (ms):").pack(side=tk.LEFT)
+        tk.Label(opt_frame, text="Chờ tối đa (ms):", bg=COLORS["panel"], fg=COLORS["text"]).pack(side=tk.LEFT)
         timeout_var = tk.StringVar(value="5000")
         ttk.Entry(opt_frame, textvariable=timeout_var, width=8).pack(side=tk.LEFT, padx=(4, 16))
-        ttk.Label(opt_frame, text="Độ khớp (0.5 - 1.0):").pack(side=tk.LEFT)
+        tk.Label(opt_frame, text="Độ khớp (0.5 - 1.0):", bg=COLORS["panel"], fg=COLORS["text"]).pack(side=tk.LEFT)
         conf_var = tk.StringVar(value="0.8")
         ttk.Entry(opt_frame, textvariable=conf_var, width=6).pack(side=tk.LEFT, padx=4)
 
-        ttk.Label(win, text="2. Khi TÌM THẤY hình ảnh, thực hiện:").pack(anchor=tk.W, **pad)
+        tk.Label(win, text="2. Khi TÌM THẤY hình ảnh, thực hiện:", bg=COLORS["panel"], fg=COLORS["text"]).pack(anchor=tk.W, **pad)
         action_var = tk.StringVar(value="click")
 
-        rb1 = ttk.Radiobutton(win, text="Click chuột vào vị trí chỉ định (bỏ trống X/Y để click ngay giữa hình)", variable=action_var, value="click")
-        rb1.pack(anchor=tk.W, padx=20)
-        xy_frame = ttk.Frame(win)
+        ttk.Radiobutton(win, text="Click chuột vào vị trí chỉ định (bỏ trống X/Y để click ngay giữa hình)", variable=action_var, value="click").pack(anchor=tk.W, padx=20)
+        xy_frame = tk.Frame(win, bg=COLORS["panel"])
         xy_frame.pack(fill=tk.X, padx=36, pady=4)
-        ttk.Label(xy_frame, text="Tọa độ X:").pack(side=tk.LEFT)
+        tk.Label(xy_frame, text="Tọa độ X:", bg=COLORS["panel"], fg=COLORS["text"]).pack(side=tk.LEFT)
         x_var = tk.StringVar()
         ttk.Entry(xy_frame, textvariable=x_var, width=8).pack(side=tk.LEFT, padx=(4, 10))
-        ttk.Label(xy_frame, text="Tọa độ Y:").pack(side=tk.LEFT)
+        tk.Label(xy_frame, text="Tọa độ Y:", bg=COLORS["panel"], fg=COLORS["text"]).pack(side=tk.LEFT)
         y_var = tk.StringVar()
         ttk.Entry(xy_frame, textvariable=y_var, width=8).pack(side=tk.LEFT, padx=(4, 10))
 
@@ -1172,13 +1513,12 @@ class VietMacroWindowsApp:
                     win.lift()
             self.capture_point_with_hotkey(_done_xy, hotkey_label="F9")
 
-        ttk.Button(xy_frame, text="Lấy vị trí (F9)", command=_pick_click_xy).pack(side=tk.LEFT)
+        make_color_button(xy_frame, "Lấy vị trí (F9)", COLORS["click"], COLORS["click_hover"], _pick_click_xy, padx=8, pady=3).pack(side=tk.LEFT)
 
-        rb2 = ttk.Radiobutton(win, text="Mở một tab trình duyệt mới (để trống link nếu chỉ muốn mở tab trắng Ctrl+T)", variable=action_var, value="tab")
-        rb2.pack(anchor=tk.W, padx=20, pady=(8, 2))
-        url_frame = ttk.Frame(win)
+        ttk.Radiobutton(win, text="Mở một tab trình duyệt mới (để trống link nếu muốn tab trắng Ctrl+T)", variable=action_var, value="tab").pack(anchor=tk.W, padx=20, pady=(8, 2))
+        url_frame = tk.Frame(win, bg=COLORS["panel"])
         url_frame.pack(fill=tk.X, padx=36, pady=4)
-        ttk.Label(url_frame, text="Link web:").pack(side=tk.LEFT)
+        tk.Label(url_frame, text="Link web:", bg=COLORS["panel"], fg=COLORS["text"]).pack(side=tk.LEFT)
         url_var = tk.StringVar(value="https://www.google.com")
         ttk.Entry(url_frame, textvariable=url_var).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
 
@@ -1206,10 +1546,10 @@ class VietMacroWindowsApp:
             self.append_log(f"Đã chèn lệnh tìm hình ảnh: {img_p}")
             win.destroy()
 
-        btns = ttk.Frame(win, padding=12)
+        btns = tk.Frame(win, bg=COLORS["panel"], padx=12, pady=12)
         btns.pack(fill=tk.X, side=tk.BOTTOM)
-        ttk.Button(btns, text="Chèn vào kịch bản", command=_insert_cmd).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="Hủy", command=win.destroy).pack(side=tk.RIGHT, padx=4)
+        make_color_button(btns, "Chèn vào kịch bản", COLORS["img"], COLORS["img_hover"], _insert_cmd).pack(side=tk.LEFT, padx=4)
+        make_color_button(btns, "Hủy", COLORS["pause"], COLORS["pause_hover"], win.destroy).pack(side=tk.RIGHT, padx=4)
 
     def insert_or_open_web(self):
         win = tk.Toplevel(self.root)
@@ -1217,8 +1557,9 @@ class VietMacroWindowsApp:
         win.geometry("440x150")
         win.transient(self.root)
         win.grab_set()
+        win.configure(bg=COLORS["panel"])
 
-        ttk.Label(win, text="Nhập đường link trang web (ví dụ: https://google.com):").pack(anchor=tk.W, padx=12, pady=(12, 4))
+        tk.Label(win, text="Nhập đường link trang web (ví dụ: https://google.com):", bg=COLORS["panel"], fg=COLORS["text"]).pack(anchor=tk.W, padx=12, pady=(12, 4))
         url_var = tk.StringVar(value="https://www.google.com")
         entry = ttk.Entry(win, textvariable=url_var, width=52)
         entry.pack(padx=12, pady=4, fill=tk.X)
@@ -1246,11 +1587,11 @@ class VietMacroWindowsApp:
                 self.append_log(f"Đã mở link web và chèn lệnh: {u}")
             win.destroy()
 
-        btns = ttk.Frame(win, padding=10)
+        btns = tk.Frame(win, bg=COLORS["panel"], padx=10, pady=10)
         btns.pack(fill=tk.X)
-        ttk.Button(btns, text="Chỉ chèn vào kịch bản", command=_insert_only).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="Mở ngay & Chèn lệnh", command=_open_and_insert).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="Hủy", command=win.destroy).pack(side=tk.RIGHT, padx=4)
+        make_color_button(btns, "Chỉ chèn vào kịch bản", COLORS["web"], COLORS["web_hover"], _insert_only).pack(side=tk.LEFT, padx=4)
+        make_color_button(btns, "Mở ngay & Chèn", COLORS["click"], COLORS["click_hover"], _open_and_insert).pack(side=tk.LEFT, padx=4)
+        make_color_button(btns, "Hủy", COLORS["pause"], COLORS["pause_hover"], win.destroy).pack(side=tk.RIGHT, padx=4)
 
     def new_file(self):
         self.current_file = None
@@ -1292,7 +1633,7 @@ class VietMacroWindowsApp:
             self.recorded_lines = ["# Kịch bản ghi tự động từ Windows"]
             self.home_menu.entryconfigure(self._rec_menu_idx, label="Dừng ghi (Ctrl+Q)")
             self.set_status("Trạng thái: Đang ghi chuột & phím...")
-            self.append_log("Bắt đầu ghi thao tác. Nhấn Ctrl+Q để dừng.")
+            self.append_log("Bắt đầu ghi thao tác. Nhấn Ctrl+Q hoặc F12 để dừng.")
             self._last_event_time = time.time()
 
             def on_click(x, y, button, pressed):
@@ -1352,6 +1693,8 @@ class VietMacroWindowsApp:
         self.engine.toggle_pause()
 
     def stop_script(self):
+        if self.recording:
+            self.toggle_record()
         self.engine.stop()
 
     def _on_run_finished(self):
