@@ -485,26 +485,25 @@ class MacroEngine:
         return params
 
     def _normalize_line(self, line):
-    def _clean_target(match):
-        val = match.group(1).strip().strip('"').strip("'")
-        return val
+        def _clean_target(match):
+            return match.group(1).strip().strip('"').strip("'")
 
-    m_folder = re.match(r"^(?:mở thư mục|mo thu muc|mở folder|mo folder)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
-    if m_folder:
-        return 'MO_THU_MUC "' + _clean_target(m_folder) + '"'
-    m_file = re.match(r"^(?:mở tệp|mo tep|mở file|mo file|mở ứng dụng|mo ung dung)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
-    if m_file:
-        return 'MO_TEP "' + _clean_target(m_file) + '"'
-    m_win = re.match(r"^(?:chuyển cửa sổ|chuyen cua so|chọn cửa sổ|chon cua so)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
-    if m_win:
-        return 'CHUYEN_CUA_SO "' + _clean_target(m_win) + '"'
-    m_web = re.match(r"^(?:mở web|mở trang web|mo web|mo trang web)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
-    if m_web:
-        return 'MO_TRANG_WEB "' + _clean_target(m_web) + '"'
-    m_wait = re.match(r"^(?:chờ|cho)\s+(\d+(?:\.\d+)?)\s*(?:ms)?$", line, flags=re.IGNORECASE)
-    if m_wait:
-        return "CHO " + m_wait.group(1)
-    return line
+        m_folder = re.match(r"^(?:mở thư mục|mo thu muc|mở folder|mo folder)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
+        if m_folder:
+            return 'MO_THU_MUC "' + _clean_target(m_folder) + '"'
+        m_file = re.match(r"^(?:mở tệp|mo tep|mở file|mo file|mở ứng dụng|mo ung dung)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
+        if m_file:
+            return 'MO_TEP "' + _clean_target(m_file) + '"'
+        m_win = re.match(r"^(?:chuyển cửa sổ|chuyen cua so|chọn cửa sổ|chon cua so)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
+        if m_win:
+            return 'CHUYEN_CUA_SO "' + _clean_target(m_win) + '"'
+        m_web = re.match(r"^(?:mở web|mở trang web|mo web|mo trang web)\s*:\s*(.+)$", line, flags=re.IGNORECASE)
+        if m_web:
+            return 'MO_TRANG_WEB "' + _clean_target(m_web) + '"'
+        m_wait = re.match(r"^(?:chờ|cho)\s+(\d+(?:\.\d+)?)\s*(?:ms)?$", line, flags=re.IGNORECASE)
+        if m_wait:
+            return "CHO " + m_wait.group(1)
+        return line
 
     def _open_windows_target(self, target_path):
         clean_path = os.path.normpath(target_path.strip())
@@ -850,52 +849,4 @@ class MacroEngine:
                 if pyautogui:
                     pyautogui.press(key_name)
                 if wait_after_ms > 0:
-                    self._wait_interruptible((wait_after_ms / 1000.0) / speed)
-
-        elif cmd == "TO_HOP_PHIM":
-            combo_raw = rest[0] if rest else ""
-            if combo_raw.startswith('"') and combo_raw.endswith('"') and len(combo_raw) >= 2:
-                combo_raw = combo_raw[1:-1]
-            p = self._parse_kv(rest[1:])
-            repeat_n = max(1, int(float(p.get("lap", "1"))))
-            wait_after_ms = max(0.0, float(p.get("cho_sau_ms", "0")))
-            for _ in range(repeat_n):
-                if self.stop_event.is_set():
-                    break
-                self._press_combo_safe(combo_raw, speed)
-                if wait_after_ms > 0:
-                    self._wait_interruptible((wait_after_ms / 1000.0) / speed)
-
-        elif cmd in ("MO_THU_MUC", "MO_TEP", "MO_FILE", "MO_UNG_DUNG"):
-            target = rest[0] if rest else ""
-            if target.startswith('"') and target.endswith('"') and len(target) >= 2:
-                target = target[1:-1]
-            target = self._interpolate(target).strip()
-            kind, norm_target = self._open_windows_target(target)
-            self.log(f"[Dòng {line_no}] Mở {kind}: {norm_target}")
-
-        elif cmd == "MO_TRANG_WEB":
-            url = rest[0] if rest else ""
-            if url.startswith('"') and url.endswith('"') and len(url) >= 2:
-                url = url[1:-1]
-            url = self._interpolate(url).strip()
-            if url and not re.match(r"^https?://", url, flags=re.IGNORECASE):
-                url = "https://" + url
-            webbrowser.open(url)
-
-        elif cmd == "GAN":
-            expr = " ".join(rest)
-            if "=" in expr:
-                var_name, val_expr = expr.split("=", 1)
-                var_name = var_name.strip()
-                val_expr = self._interpolate(val_expr.strip())
-                if val_expr.startswith('"') and val_expr.endswith('"') and len(val_expr) >= 2:
-                    self.variables[var_name] = val_expr[1:-1]
-                else:
-                    try:
-                        self.variables[var_name] = eval(val_expr, {"__builtins__": {}}, self.variables)
-                    except Exception:
-                        self.variables[var_name] = val_expr
-
-        elif cmd == "GHI_LOG":
-            msg = rest[0] if rest
+                    self._
